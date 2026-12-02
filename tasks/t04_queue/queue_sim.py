@@ -388,6 +388,10 @@ def main(argv: list[str] | None = None) -> int:
     print(format_simulation_report(cfg, stats))
     return 0
 
+def _experimental_debug_dump(stats: SimStats) -> str:
+    # Черновик отладочного вывода (не готово для main)
+    return f"DEBUG: arrived={stats.arrived}, served={stats.served}"
 
 if __name__ == "__main__":
     sys.exit(main())
+
