@@ -66,6 +66,8 @@ def parse_args(argv):
     service_max = 5.0
     has_service = False
 
+    seen_flags = set()
+
     i = 0
     while i < len(argv):
         arg = argv[i]
@@ -76,6 +78,10 @@ def parse_args(argv):
             flag = arg
             val_str = None
             has_val = False
+
+        if flag in seen_flags:
+            raise ValueError(f"параметр {flag} указан дважды")
+        seen_flags.add(flag)
 
         def next_val():
             nonlocal i
@@ -127,10 +133,10 @@ def parse_args(argv):
             if len(parts) != 2 or not parts[0] or not parts[1]:
                 raise ValueError("параметр --service должен иметь формат МИН-МАКС")
             service_min = parse_number(
-                parts[0], "--service (МИН)", allow_zero=True, is_int=False
+                parts[0], "--service (МИН)", allow_zero=False, is_int=False
             )
             service_max = parse_number(
-                parts[1], "--service (МАКС)", allow_zero=True, is_int=False
+                parts[1], "--service (МАКС)", allow_zero=False, is_int=False
             )
             if service_min > service_max:
                 raise ValueError("в параметре --service МИН не может превышать МАКС")
@@ -298,6 +304,8 @@ def simulate(customers, num_cashiers, max_queue, close_time):
         avg_service = service_sum / total_served
 
     work_duration = last_end_time
+    if close_time is not None and close_time > work_duration:
+        work_duration = close_time
 
     return {
         "total_arrived": total_arrived,
