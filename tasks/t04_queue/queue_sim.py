@@ -115,7 +115,7 @@ def parse_args(argv):
             try:
                 seed = int(raw_seed)
             except ValueError:
-                seed = raw_seed
+                raise ValueError("параметр --seed дожен быть целым числом")
         elif flag == "--minutes":
             has_minutes = True
             minutes = parse_number(
@@ -186,8 +186,15 @@ def read_customers_stdin(close_time):
             raise ValueError(f"строка {line_num}: некорректное число")
         if not (math.isfinite(arr) and math.isfinite(srv)):
             raise ValueError(f"строка {line_num}: числа должны быть конечными")
-        if arr < 0 or srv < 0:
-            raise ValueError(f"строка {line_num}: время не может быть отрицательным")
+        if arr < 0:
+            raise ValueError(
+                f"строка {line_num}: время прихода не может быть отрицательным"
+            )
+        if srv <= 0:
+            raise ValueError(
+                f"строка {line_num}: время обслуживания должно быть больше 0"
+            )
+
         customers.append((arr, len(customers), srv))
 
     customers.sort(key=lambda x: (x[0], x[1]))
