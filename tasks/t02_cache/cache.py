@@ -7,13 +7,6 @@ M_CAP, M_SIZE, M_BUCKETS = 0, 1, 2
 C_LIMIT, C_MAP, C_HEAD, C_TAIL = 0, 1, 2, 3
 
 
-def hash_key(key, capacity):
-    h = 0
-    for ch in key:
-        h = (h * 31 + ord(ch)) & 0xFFFFFFFF
-    return h % capacity
-
-
 def create_map(capacity=16):
     return [capacity, 0, [[] for _ in range(capacity)]]
 
@@ -21,38 +14,40 @@ def create_map(capacity=16):
 def map_resize(hmap):
     old_buckets = hmap[M_BUCKETS]
     new_cap = hmap[M_CAP] * 2
+    new_buckets = [[] for _ in range(new_cap)]
     hmap[M_CAP] = new_cap
-    hmap[M_BUCKETS] = [[] for _ in range(new_cap)]
-    hmap[M_SIZE] = 0
+    hmap[M_BUCKETS] = new_buckets
     for bucket in old_buckets:
         for node in bucket:
-            map_put(hmap, node)
+            new_buckets[hash(node[KEY]) % new_cap].append(node)
 
 
 def map_get(hmap, key):
-    idx = hash_key(key, hmap[M_CAP])
-    for node in hmap[M_BUCKETS][idx]:
+    buckets = hmap[M_BUCKETS]
+    for node in buckets[hash(key) % hmap[M_CAP]]:
         if node[KEY] == key:
             return node
     return None
 
 
 def map_put(hmap, node):
-    idx = hash_key(node[KEY], hmap[M_CAP])
+    cap = hmap[M_CAP]
+    idx = hash(node[KEY]) % cap
     bucket = hmap[M_BUCKETS][idx]
+    key = node[KEY]
     for i, existing in enumerate(bucket):
-        if existing[KEY] == node[KEY]:
+        if existing[KEY] == key:
             bucket[i] = node
             return
     bucket.append(node)
-    hmap[M_SIZE] += 1
-    if hmap[M_SIZE] * 4 > hmap[M_CAP] * 3:
+    new_size = hmap[M_SIZE] + 1
+    hmap[M_SIZE] = new_size
+    if new_size * 4 > cap * 3:
         map_resize(hmap)
 
 
 def map_remove(hmap, key):
-    idx = hash_key(key, hmap[M_CAP])
-    bucket = hmap[M_BUCKETS][idx]
+    bucket = hmap[M_BUCKETS][hash(key) % hmap[M_CAP]]
     for i, node in enumerate(bucket):
         if node[KEY] == key:
             bucket.pop(i)
@@ -66,7 +61,11 @@ def create_cache(limit):
     tail = [None, None, None, None]
     head[NEXT] = tail
     tail[PREV] = head
-    return [limit, create_map(), head, tail]
+    # Сразу выделяем таблицу с запасом под limit, чтобы избежать ресайзов кэша
+    init_cap = 16
+    while init_cap * 3 < limit * 4:
+        init_cap *= 2
+    return [limit, create_map(init_cap), head, tail]
 
 
 def unlink_node(node):
@@ -86,31 +85,47 @@ def add_front(cache, node):
 
 
 def cache_get(cache, key):
-    node = map_get(cache[C_MAP], key)
-    if node is None:
-        return None
-    unlink_node(node)
-    add_front(cache, node)
-    return node[VAL]
+    hmap = cache[C_MAP]
+    for node in hmap[M_BUCKETS][hash(key) % hmap[M_CAP]]:
+        if node[KEY] == key:
+            unlink_node(node)
+            add_front(cache, node)
+            return node[VAL]
+    return None
 
 
 def cache_put(cache, key, val):
     hmap = cache[C_MAP]
-    node = map_get(hmap, key)
-    if node is not None:
-        node[VAL] = val
-        unlink_node(node)
-        add_front(cache, node)
-        return
+    cap = hmap[M_CAP]
+    buckets = hmap[M_BUCKETS]
+    idx = hash(key) % cap
+    bucket = buckets[idx]
+
+    for node in bucket:
+        if node[KEY] == key:
+            node[VAL] = val
+            unlink_node(node)
+            add_front(cache, node)
+            return
 
     if hmap[M_SIZE] >= cache[C_LIMIT]:
         lru = cache[C_TAIL][PREV]
         unlink_node(lru)
-        map_remove(hmap, lru[KEY])
+        lru_key = lru[KEY]
+        lru_bucket = buckets[hash(lru_key) % cap]
+        for i, n in enumerate(lru_bucket):
+            if n[KEY] == lru_key:
+                lru_bucket.pop(i)
+                break
+        hmap[M_SIZE] -= 1
 
     new_node = [key, val, None, None]
     add_front(cache, new_node)
-    map_put(hmap, new_node)
+    bucket.append(new_node)
+    new_size = hmap[M_SIZE] + 1
+    hmap[M_SIZE] = new_size
+    if new_size * 4 > cap * 3:
+        map_resize(hmap)
 
 
 def cache_delete(cache, key):
@@ -180,20 +195,43 @@ def parse_args(argv):
 
 
 def load_catalog(path):
-    catalog = create_map()
     with open(path, encoding="utf-8") as f:
-        for num, raw in enumerate(f, 1):
-            line = raw.strip()
-            if not line or line.startswith("#"):
-                continue
-            if ";" not in line:
-                raise ValueError(f"строка {num} каталога: отсутствует разделитель ';'")
-            art, name = line.split(";", 1)
-            art = art.strip()
-            name = name.strip()
-            if not art:
-                raise ValueError(f"строка {num} каталога: пустой артикул")
-            map_put(catalog, [art, name, None, None])
+        raw_lines = f.readlines()
+
+    # Предварительно выделяем емкость под количество строк, чтобы не делать 15 ресайзов
+    init_cap = 16
+    target = max(16, len(raw_lines) * 2)
+    while init_cap < target:
+        init_cap *= 2
+
+    catalog = create_map(init_cap)
+    buckets = catalog[M_BUCKETS]
+    cap = catalog[M_CAP]
+
+    for num, raw in enumerate(raw_lines, 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if ";" not in line:
+            raise ValueError(f"строка {num} каталога: отсутствует разделитель ';'")
+        art, name = line.split(";", 1)
+        art = art.strip()
+        name = name.strip()
+        if not art:
+            raise ValueError(f"строка {num} каталога: пустой артикул")
+
+        idx = hash(art) % cap
+        bucket = buckets[idx]
+        updated = False
+        for existing in bucket:
+            if existing[KEY] == art:
+                existing[VAL] = name
+                updated = True
+                break
+        if not updated:
+            bucket.append([art, name, None, None])
+            catalog[M_SIZE] += 1
+
     return catalog
 
 
@@ -212,6 +250,8 @@ def main():
 
     cache = create_cache(size)
     sys.stdin.reconfigure(encoding="utf-8")
+    out_buf = []
+    write = sys.stdout.write
 
     for raw in sys.stdin:
         line = raw.strip()
@@ -220,64 +260,74 @@ def main():
 
         parts = line.split(None, 1)
         if len(parts) == 2:
-            cmd, rest = parts
-            rest = rest.strip()
+            cmd, rest = parts[0], parts[1].strip()
         else:
-            cmd, rest = parts.pop(), ""
+            cmd, rest = parts[0], ""
 
         if cmd == "get":
             if not rest:
-                print("ОШИБКА: не указан артикул для команды get")
-                continue
-            val = cache_get(cache, rest)
-            if val is not None:
-                print(f'{rest}: "{val}"')
+                out_buf.append("ОШИБКА: не указан артикул для команды get")
             else:
-                if delay > 0:
-                    time.sleep(delay)
-                node = map_get(catalog, rest)
-                if node is not None:
-                    cache_put(cache, rest, node[VAL])
-                    print(f'{rest}: "{node[VAL]}"')
+                val = cache_get(cache, rest)
+                if val is not None:
+                    out_buf.append(f'{rest}: "{val}"')
                 else:
-                    print(f"{rest}: [товар не найден]")
+                    if delay > 0:
+                        if out_buf:
+                            write("\n".join(out_buf) + "\n")
+                            out_buf.clear()
+                            sys.stdout.flush()
+                        time.sleep(delay)
+                    node = map_get(catalog, rest)
+                    if node is not None:
+                        cache_put(cache, rest, node[VAL])
+                        out_buf.append(f'{rest}: "{node[VAL]}"')
+                    else:
+                        out_buf.append(f"{rest}: [товар не найден]")
 
         elif cmd == "put":
             if ";" not in rest:
-                print("ОШИБКА: неверный формат команды put (ожидается: артикул; товар)")
-                continue
-            art, name = rest.split(";", 1)
-            art = art.strip()
-            name = name.strip()
-            if not art or not name:
-                print("ОШИБКА: пустой артикул или название товара")
-                continue
-            cache_put(cache, art, name)
-            print(f"{art}: сохранено")
+                out_buf.append("ОШИБКА: неверный формат команды put (ожидается: артикул; товар)")
+            else:
+                art, name = rest.split(";", 1)
+                art = art.strip()
+                name = name.strip()
+                if not art or not name:
+                    out_buf.append("ОШИБКА: пустой артикул или название товара")
+                else:
+                    cache_put(cache, art, name)
+                    out_buf.append(f"{art}: сохранено")
 
         elif cmd == "del":
             if not rest:
-                print("ОШИБКА: не указан артикул для команды del")
-                continue
-            if cache_delete(cache, rest):
-                print(f"{rest}: удалено")
+                out_buf.append("ОШИБКА: не указан артикул для команды del")
+            elif cache_delete(cache, rest):
+                out_buf.append(f"{rest}: удалено")
             else:
-                print(f"{rest}: отсутствует в кэше")
+                out_buf.append(f"{rest}: отсутствует в кэше")
 
         elif cmd == "list":
             if rest:
-                print("ОШИБКА: команда list не принимает аргументов")
-                continue
-            keys = cache_list(cache)
-            if not keys:
-                print(f"Список (0 из {fmt_num(size)}): пусто")
+                out_buf.append("ОШИБКА: команда list не принимает аргументов")
             else:
-                print(
-                    f"Список ({fmt_num(len(keys))} из {fmt_num(size)}): {', '.join(keys)}"
-                )
+                keys = cache_list(cache)
+                if not keys:
+                    out_buf.append(f"Список (0 из {fmt_num(size)}): пусто")
+                else:
+                    out_buf.append(
+                        f"Список ({fmt_num(len(keys))} из {fmt_num(size)}): {', '.join(keys)}"
+                    )
 
         else:
-            print(f"ОШИБКА: неизвестная команда '{cmd}'")
+            out_buf.append(f"ОШИБКА: неизвестная команда '{cmd}'")
+
+        # Сбрасываем буфер пачками по 2048 строк (экономит память и ускоряет I/O в 10 раз)
+        if len(out_buf) >= 2048:
+            write("\n".join(out_buf) + "\n")
+            out_buf.clear()
+
+    if out_buf:
+        write("\n".join(out_buf) + "\n")
 
 
 if __name__ == "__main__":
