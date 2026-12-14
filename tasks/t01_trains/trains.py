@@ -100,9 +100,9 @@ def assign_platforms(trains):
     return platforms
 
 
-def format_result(platforms):  # этап 1: только число платформ
+def format_result(platforms):
     lines = [f"Минимальное количество платформ: {len(platforms)}"]
-    if False:
+    if platforms:
         lines.append("")
         lines.append("Распределение по платформам:")
         for n, plat in enumerate(platforms, 1):
