@@ -12,14 +12,33 @@ MAX_STAY = 120  # минут
 DAY = 24 * 60
 
 LINE_RE = re.compile(
-    r"^([^:]+?)\s*:\s*прибытие\s+(\d{1,2})\s*:\s*(\d{2})\s*,\s*"
-    r"отправление\s+(\d{1,2})\s*:\s*(\d{2})$",
+    r"^([^:]*?)\s*:\s*прибытие\s+([^,]*?)\s*,\s*отправление\s+(.+)$",
     re.IGNORECASE,
 )
+TIME_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
 
 
 class ScheduleError(ValueError):
     pass
+
+
+def parse_time(token, name, what, allow_24):
+    """Время ЧЧ:ММ -> минуты от начала суток; 24:00 допустимо только для отправления."""
+    m = TIME_RE.match(token)
+    limit = "00:00-24:00" if allow_24 else "00:00-23:59"
+    error = ScheduleError(
+        f"«{name}»: неверное время {what} «{token}» (нужно ЧЧ:ММ, {limit})"
+    )
+    if not m:
+        raise error
+    h, mi = int(m.group(1)), int(m.group(2))
+    if mi > 59 or not (h <= 23 or (allow_24 and h == 24 and mi == 0)):
+        raise error
+    return h * 60 + mi
+
+
+def fmt(minutes):
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
 def parse_line(line):
@@ -37,19 +56,15 @@ def parse_line(line):
             "(ожидается «Название: прибытие ЧЧ:ММ, отправление ЧЧ:ММ»)"
         )
     name = m.group(1).strip()
-    ah, am, dh, dm = (int(m.group(i)) for i in (2, 3, 4, 5))
+    if not name:
+        raise ScheduleError("пустое название поезда")
 
-    if ah > 23 or am > 59:
-        raise ScheduleError(
-            f"«{name}»: неверное время прибытия {ah}:{am:02d} (допустимо 00:00-23:59)"
-        )
-    if not (dh <= 23 and dm <= 59) and not (dh == 24 and dm == 0):
-        raise ScheduleError(
-            f"«{name}»: неверное время отправления {dh}:{dm:02d} (допустимо 00:00-24:00)"
-        )
+    arrival = parse_time(m.group(2), name, "прибытия", allow_24=False)
+    departure = parse_time(m.group(3).strip(), name, "отправления", allow_24=True)
 
-    arrival = ah * 60 + am
-    departure = dh * 60 + dm
+    if departure == arrival:
+        raise ScheduleError(f"«{name}»: отправление совпадает с прибытием (стоянка 0 минут)")
+    shown_departure = fmt(departure)
     if departure < arrival:
         departure += DAY  # отправление на следующие сутки
     if departure - arrival > MAX_STAY:
@@ -57,19 +72,26 @@ def parse_line(line):
             f"«{name}»: поезд стоит {departure - arrival} мин, больше 2 часов"
         )
 
-    return name, arrival, departure, f"{ah:02d}:{am:02d}", f"{dh:02d}:{dm:02d}"
+    return name, arrival, departure, fmt(arrival), shown_departure
 
 
 def parse_schedule(text):
     trains = []
+    seen = {}
     for lineno, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
         try:
-            trains.append(parse_line(line))
+            train = parse_line(line)
+            if train[0] in seen:
+                raise ScheduleError(
+                    f"«{train[0]}»: название уже встречалось в строке {seen[train[0]]}"
+                )
         except ScheduleError as e:
             raise ScheduleError(f"строка {lineno}, {e}") from None
+        seen[train[0]] = lineno
+        trains.append(train)
     return trains
 
 
