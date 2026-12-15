@@ -3,13 +3,20 @@ import sys
 PRICES = {"o": 300, "V": 600, "D": 300}
 
 
+def parse_uint(token):
+    if not token or not (token.isascii() and token.isdigit()):
+        return None
+    return int(token)
+
+
 def parse_time(s):
     parts = s.split(":")
     if len(parts) != 2 or len(parts[0]) != 2 or len(parts[1]) != 2:
         raise ValueError(f"неверный формат времени '{s}' (ожидается ЧЧ:ММ)")
-    if not (parts[0].isdigit() and parts[1].isdigit()):
+    h = parse_uint(parts[0])
+    m = parse_uint(parts[1])
+    if h is None or m is None:  # указывает ли h или m на None
         raise ValueError(f"время должно состоять из цифр '{s}'")
-    h, m = int(parts[0]), int(parts[1])
     if not (0 <= h <= 23 and 0 <= m <= 59):
         raise ValueError(f"некорректное время '{s}'")
     return h * 60 + m
@@ -131,10 +138,11 @@ def handle_book(rest, state):
 
     for item in seat_tokens:
         coords = item.split(":")
-        if len(coords) != 2 or not (coords[0].isdigit() and coords[1].isdigit()):
+        r = parse_uint(coords[0]) if len(coords) == 2 else None
+        c = parse_uint(coords[1]) if len(coords) == 2 else None
+        if r is None or c is None:
             error_msg = f"некорректный формат места '{item}'"
             break
-        r, c = int(coords[0]), int(coords[1])
         if not (1 <= r <= num_rows and 1 <= c <= len(hall_rows[r - 1])):
             error_msg = f"ряд {r}, место {c} не существует"
             break
@@ -181,10 +189,11 @@ def handle_book(rest, state):
 
 def resolve_booking_for_action(cmd_name, rest, bookings):
     action_parts = rest.split(None, 1)
-    if len(action_parts) < 2 or not action_parts[0].isdigit():
+    bid = parse_uint(action_parts[0]) if len(action_parts) >= 2 else None
+    if bid is None:
         print(f"ОШИБКА: ожидается формат '{cmd_name} НОМЕР ИМЯ'")
         return None
-    bid, user = int(action_parts[0]), action_parts[1].strip()
+    user = action_parts[1].strip()
     if not user:
         print(f"ОШИБКА: ожидается формат '{cmd_name} НОМЕР ИМЯ'")
         return None
