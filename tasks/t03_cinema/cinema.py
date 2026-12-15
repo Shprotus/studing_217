@@ -3,8 +3,18 @@ import sys
 from dataclasses import dataclass, field
 from typing import Optional
 
-TIME_RE = re.compile(r"^(?P<h>\d{2}):(?P<m>\d{2})$")
-SEAT_RE = re.compile(r"^(?P<r>\d+):(?P<s>\d+)$")
+TIME_RE = re.compile(r"^(?P<h>[0-9]{2}):(?P<m>[0-9]{2})$")
+SEAT_RE = re.compile(r"^(?P<r>[0-9]+):(?P<s>[0-9]+)$")
+
+
+def parse_uint(raw: str) -> Optional[int]:
+    """Неотрицательное целое из цифр 0-9; иначе None (в том числе для слишком длинных чисел)."""
+    if not (raw.isascii() and raw.isdigit()):
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        return None
 
 
 def parse_hhmm(raw: str) -> Optional[int]:
@@ -197,8 +207,10 @@ class CinemaSystem:
             m = SEAT_RE.match(rc)
             if not m:
                 return [f"ОШИБКА: некорректный формат места '{rc}'"]
-            r = int(m.group("r"))
-            s = int(m.group("s"))
+            r = parse_uint(m.group("r"))
+            s = parse_uint(m.group("s"))
+            if r is None or s is None:
+                return [f"ОШИБКА: некорректный формат места '{rc}'"]
             if self.hall.seat_type(r, s) is None:
                 return [f"ОШИБКА: ряд {r}, место {s} не существует"]
             if (r, s) in parsed_seats:
@@ -230,9 +242,9 @@ class CinemaSystem:
     def cmd_pay(self, rest: str) -> list[str]:
         self._expire_all()
         parts = rest.split(maxsplit=1)
-        if len(parts) < 2 or not parts[0].isdigit():
+        b_id = parse_uint(parts[0]) if len(parts) == 2 else None
+        if b_id is None:
             return ["ОШИБКА: неверный формат команды pay"]
-        b_id = int(parts[0])
         user = parts[1].strip()
         if b_id <= 0 or not user:
             return ["ОШИБКА: некорректный номер брони или имя"]
@@ -251,9 +263,9 @@ class CinemaSystem:
     def cmd_cancel(self, rest: str) -> list[str]:
         self._expire_all()
         parts = rest.split(maxsplit=1)
-        if len(parts) < 2 or not parts[0].isdigit():
+        b_id = parse_uint(parts[0]) if len(parts) == 2 else None
+        if b_id is None:
             return ["ОШИБКА: неверный формат команды cancel"]
-        b_id = int(parts[0])
         user = parts[1].strip()
         if b_id <= 0 or not user:
             return ["ОШИБКА: некорректный номер брони или имя"]
