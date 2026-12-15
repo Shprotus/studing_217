@@ -5,21 +5,17 @@ import math
 import random
 import sys
 
-
 def fmt(n):
     return f"{n:,}".replace(",", " ")
-
 
 def word(n, f):
     m = abs(n)
     w = f[2] if 11 <= m % 100 <= 14 else (f[0] if m % 10 == 1 else (f[1] if 2 <= m % 10 <= 4 else f[2]))
     return f"{fmt(n)} {w}"
 
-
 def fail(msg, code=1):
     print(f"Ошибка: {msg}", file=sys.stderr)
     sys.exit(code)
-
 
 def p_int(v):
     if "_" in v:
@@ -29,10 +25,13 @@ def p_int(v):
         raise ValueError
     return n
 
+def p_seed(v):
+    if "_" in v:
+        raise ValueError
+    return int(v)
 
 def p_maxq(v):
     return None if v.lower() == "none" else p_int(v)
-
 
 def p_flt(v, pos=False):
     if "_" in v:
@@ -42,7 +41,6 @@ def p_flt(v, pos=False):
         raise ValueError
     return x
 
-
 def p_srv(v):
     p = v.split("-")
     if len(p) != 2:
@@ -51,7 +49,6 @@ def p_srv(v):
     if b < a:
         raise ValueError
     return a, b
-
 
 def read_in(t_end):
     rows = []
@@ -70,14 +67,7 @@ def read_in(t_end):
     rows.sort(key=lambda x: (x[0], x[1]))
     return [(a, b) for a, _, b in rows if t_end is None or a < t_end]
 
-
-def gen_rnd(s_raw, mins, dt, rng_s):
-    try:
-        if "_" in s_raw:
-            raise ValueError
-        s = int(s_raw)
-    except ValueError:
-        s = s_raw
+def gen_rnd(s, mins, dt, rng_s):
     rng = random.Random(s)
     t = 0.0
     res = []
@@ -86,10 +76,24 @@ def gen_rnd(s_raw, mins, dt, rng_s):
         if t >= mins:
             break
         res.append((t, rng.uniform(*rng_s)))
-    return s, res
-
+    return res
 
 def sim(cust, nc, mq, t_end):
+    if nc == 0:
+        return {
+            "arr": len(cust),
+            "srv": 0,
+            "left": len(cust),
+            "wa": 0.0,
+            "wx": 0.0,
+            "wn": 0.0,
+            "qm": 0,
+            "sa": 0.0,
+            "cs": [],
+            "cb": [],
+            "dur": t_end or 0.0,
+        }
+
     free = list(range(nc))
     busy = []
     q = deque()
@@ -150,13 +154,20 @@ def sim(cust, nc, mq, t_end):
         "dur": dur,
     }
 
-
 def main():
-    p = argparse.ArgumentParser(add_help=False)
+    seen = set()
+    for tok in sys.argv[1:]:
+        if tok.startswith("--"):
+            opt = tok.split("=", 1)[0]
+            if opt in seen:
+                fail(f"дублирующийся параметр {opt}", 2)
+            seen.add(opt)
+
+    p = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     p.add_argument("--cashiers", type=p_int, default=3)
     p.add_argument("--max-queue", type=p_maxq, default=10)
     p.add_argument("--close", type=lambda x: p_flt(x, False), default=None)
-    p.add_argument("--seed", type=str, default=None)
+    p.add_argument("--seed", type=p_seed, default=None)
     p.add_argument("--minutes", type=lambda x: p_flt(x, False), default=None)
     p.add_argument("--interval", type=lambda x: p_flt(x, True), default=None)
     p.add_argument("--service", type=p_srv, default=None)
@@ -175,14 +186,14 @@ def main():
         tend = a.close
         head = "Результаты симуляции:"
     else:
-        if a.close is not None or not a.seed.strip():
+        if a.close is not None:
             fail("неверные параметры режима --seed", 2)
         mins = 720.0 if a.minutes is None else a.minutes
         dt = 0.5 if a.interval is None else a.interval
         rng_s = (2.0, 5.0) if a.service is None else a.service
-        s, cust = gen_rnd(a.seed, mins, dt, rng_s)
+        cust = gen_rnd(a.seed, mins, dt, rng_s)
         tend = mins
-        head = f"Результаты симуляции (семя: {s}):"
+        head = f"Результаты симуляции (семя: {a.seed}):"
 
     r = sim(cust, a.cashiers, a.max_queue, tend)
 
@@ -206,7 +217,6 @@ def main():
             pct = (r["cb"][i] / r["dur"] * 100.0 + 0.0) if r["dur"] > 0 else 0.0
             cnt = word(r["cs"][i], ("покупателя", "покупателей", "покупателей"))
             print(f"  Кассир {i + 1}: обслужил {cnt}, загрузка {pct:.0f}%")
-
 
 if __name__ == "__main__":
     main()
