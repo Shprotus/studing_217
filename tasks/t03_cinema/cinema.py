@@ -179,57 +179,50 @@ def handle_book(rest, state):
         )
 
 
-def handle_pay(rest, state):
-    pay_parts = rest.split(None, 1)
-    if len(pay_parts) < 2 or not pay_parts[0].isdigit():
-        print("ОШИБКА: ожидается формат 'pay НОМЕР ИМЯ'")
-        return
-    bid, user = int(pay_parts[0]), pay_parts[1].strip()
-    bookings = state["bookings"]
+def resolve_booking_for_action(cmd_name, rest, bookings):
+    action_parts = rest.split(None, 1)
+    if len(action_parts) < 2 or not action_parts[0].isdigit():
+        print(f"ОШИБКА: ожидается формат '{cmd_name} НОМЕР ИМЯ'")
+        return None
+    bid, user = int(action_parts[0]), action_parts[1].strip()
+    if not user:
+        print(f"ОШИБКА: ожидается формат '{cmd_name} НОМЕР ИМЯ'")
+        return None
     if not (1 <= bid <= len(bookings)):
         print(f"ОШИБКА: бронь {bid} не найдена")
-        return
-    b = bookings[bid - 1]
-    if b["user"] != user:
+        return None
+    booking = bookings[bid - 1]
+    if booking["user"] != user:
         print(f"ОШИБКА: бронь {bid} принадлежит другому пользователю")
-        return
-    if b["status"] == "expired":
+        return None
+    if booking["status"] == "expired":
         print(f"ОШИБКА: бронь {bid} уже истекла")
-        return
-    if b["status"] == "cancelled":
-        print(f"ОШИБКА: бронь {bid} отменена")
+        return None
+    if booking["status"] == "cancelled":
+        print(f"ОШИБКА: бронь {bid} уже отменена")
+        return None
+    return booking
+
+
+def handle_pay(rest, state):
+    b = resolve_booking_for_action("pay", rest, state["bookings"])
+    if b is None:
         return
     if b["status"] == "paid":
-        print(f"ОШИБКА: бронь {bid} уже оплачена")
+        print(f"ОШИБКА: бронь {b['id']} уже оплачена")
         return
     b["status"] = "paid"
-    print(f"Бронь {bid} оплачена")
+    print(f"Бронь {b['id']} оплачена")
 
 
 def handle_cancel(rest, state):
-    cancel_parts = rest.split(None, 1)
-    if len(cancel_parts) < 2 or not cancel_parts[0].isdigit():
-        print("ОШИБКА: ожидается формат 'cancel НОМЕР ИМЯ'")
-        return
-    bid, user = int(cancel_parts[0]), cancel_parts[1].strip()
-    bookings = state["bookings"]
-    if not (1 <= bid <= len(bookings)):
-        print(f"ОШИБКА: бронь {bid} не найдена")
-        return
-    b = bookings[bid - 1]
-    if b["user"] != user:
-        print(f"ОШИБКА: бронь {bid} принадлежит другому пользователю")
-        return
-    if b["status"] == "expired":
-        print(f"ОШИБКА: бронь {bid} уже истекла")
-        return
-    if b["status"] == "cancelled":
-        print(f"ОШИБКА: бронь {bid} уже отменена")
+    b = resolve_booking_for_action("cancel", rest, state["bookings"])
+    if b is None:
         return
     b["status"] = "cancelled"
     b["cancelled_at"] = state["current_time"]
     b["session"]["occupied"].pop((b["row"], b["col"]), None)
-    print(f"Бронь {bid} отменена")
+    print(f"Бронь {b['id']} отменена")
 
 
 def handle_show(rest, state):
