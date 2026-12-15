@@ -2,7 +2,7 @@ import os
 import sys
 
 PRICES = {"o": 300, "V": 600, "D": 300}
-VALID_CELLS = {"o", "V", "D", "."}
+VALID = {"o", "V", "D", "."}
 
 
 def to_min(t):
@@ -24,41 +24,39 @@ def fail(msg, code=1):
 
 def main():
     if len(sys.argv) != 2:
-        fail("неверные аргументы командной строки", code=2)
-
+        fail("неверные аргументы командной строки", 2)
     path = sys.argv[1]
     if not os.path.isfile(path):
         fail(f"файл {path} не найден")
-
     try:
         with open(path, encoding="utf-8-sig") as f:
-            raw_lines = f.read().splitlines()
+            lines = f.read().splitlines()
     except OSError:
         fail(f"не удалось прочитать файл {path}")
 
     hall = []
-    for idx, line in enumerate(raw_lines, 1):
+    for idx, line in enumerate(lines, 1):
         s = line.strip()
         if not s:
             continue
-        if any(ch not in VALID_CELLS for ch in s):
+        if any(c not in VALID for c in s):
             fail(f"недопустимый символ в схеме зала (ряд {idx})")
         hall.append(s)
 
-    total_seats = sum(c in PRICES for r in hall for c in r)
-    if total_seats == 0:
+    total = sum(c in PRICES for r in hall for c in r)
+    if total == 0:
         fail("в зале нет ни одного места")
 
     now = 0
     sessions = {}
     bookings = {}
-    next_id = 1
+    nid = 1
 
     def expire(t):
         for b in bookings.values():
-            if b["status"] == "active" and t >= b["time"] + 10:
-                b["status"] = "expired"
-                b["end"] = b["time"] + 10
+            if b["st"] == "active" and t >= b["t"] + 10:
+                b["st"] = "expired"
+                b["end"] = b["t"] + 10
                 sessions[b["ses"]]["occ"].pop((b["r"], b["s"]), None)
 
     for raw in sys.stdin:
@@ -98,7 +96,7 @@ def main():
             if len(p) < 3 or not p[2].strip():
                 print("ОШИБКА: неверный формат")
                 continue
-            sname, seats_raw, user = p[0], p[1], p[2].strip()
+            sname, raw_s, user = p[0], p[1], p[2].strip()
             if sname not in sessions:
                 print("ОШИБКА: сеанс не найден")
                 continue
@@ -110,7 +108,7 @@ def main():
             plan = []
             seen = set()
             ok = True
-            for item in seats_raw.split(","):
+            for item in raw_s.split(","):
                 rc = item.split(":")
                 if len(rc) != 2 or not (rc[0].isdigit() and rc[1].isdigit()):
                     print("ОШИБКА: некорректное место")
@@ -121,8 +119,8 @@ def main():
                     print("ОШИБКА: место недоступно")
                     ok = False
                     break
-                cell = hall[r - 1][s - 1]
-                if cell == ".":
+                c = hall[r - 1][s - 1]
+                if c == ".":
                     print("ОШИБКА: это проход")
                     ok = False
                     break
@@ -131,28 +129,16 @@ def main():
                     ok = False
                     break
                 seen.add((r, s))
-                plan.append((r, s, PRICES[cell]))
+                plan.append((r, s, PRICES[c]))
 
             if ok:
-                for r, s, price in plan:
-                    b = {
-                        "id": next_id,
-                        "ses": sname,
-                        "r": r,
-                        "s": s,
-                        "user": user,
-                        "time": now,
-                        "status": "active",
-                        "end": None,
-                    }
-                    bookings[next_id] = b
-                    ses["occ"][(r, s)] = next_id
+                for r, s, pr in plan:
+                    b = {"id": nid, "ses": sname, "r": r, "s": s, "u": user, "t": now, "st": "active", "end": None}
+                    bookings[nid] = b
+                    ses["occ"][(r, s)] = nid
                     ses["log"].append(b)
-                    print(
-                        f"Бронь {next_id}: {user}, сеанс {sname}, "
-                        f"ряд {r}, место {s}, {price} руб. - УСПЕШНО"
-                    )
-                    next_id += 1
+                    print(f"Бронь {nid}: {user}, сеанс {sname}, ряд {r}, место {s}, {pr} руб. - УСПЕШНО")
+                    nid += 1
 
         elif cmd == "pay":
             p = arg.split(maxsplit=1)
@@ -161,10 +147,10 @@ def main():
                 continue
             bid, user = int(p[0]), p[1].strip()
             b = bookings.get(bid)
-            if not b or b["user"] != user or b["status"] != "active":
+            if not b or b["u"] != user or b["st"] != "active":
                 print("ОШИБКА: нельзя оплатить бронь")
             else:
-                b["status"] = "paid"
+                b["st"] = "paid"
                 print(f"Бронь {bid} оплачена")
 
         elif cmd == "cancel":
@@ -174,10 +160,10 @@ def main():
                 continue
             bid, user = int(p[0]), p[1].strip()
             b = bookings.get(bid)
-            if not b or b["user"] != user or b["status"] not in ("active", "paid"):
+            if not b or b["u"] != user or b["st"] not in ("active", "paid"):
                 print("ОШИБКА: нельзя отменить бронь")
             else:
-                b["status"] = "canceled"
+                b["st"] = "canceled"
                 b["end"] = now
                 sessions[b["ses"]]["occ"].pop((b["r"], b["s"]), None)
                 print(f"Бронь {bid} отменена")
@@ -202,7 +188,7 @@ def main():
             if arg not in sessions:
                 print("ОШИБКА: сеанс не найден")
             else:
-                print(f"Свободно мест: {total_seats - len(sessions[arg]['occ'])} из {total_seats}")
+                print(f"Свободно мест: {total - len(sessions[arg]['occ'])} из {total}")
 
         elif cmd == "history":
             if arg not in sessions:
@@ -213,11 +199,11 @@ def main():
                 print("История пуста")
                 continue
             for b in log:
-                st = {"active": "(активно)", "paid": "(оплачено)"}.get(b["status"])
+                st = {"active": "(активно)", "paid": "(оплачено)"}.get(b["st"])
                 if not st:
-                    word = "отменено" if b["status"] == "canceled" else "истекло"
+                    word = "отменено" if b["st"] == "canceled" else "истекло"
                     st = f"({word} в {to_str(b['end'])})"
-                print(f"  {to_str(b['time'])} {b['user']} → ряд {b['r']}, место {b['s']} {st}")
+                print(f"  {to_str(b['t'])} {b['u']} → ряд {b['r']}, место {b['s']} {st}")
 
         else:
             print("ОШИБКА: неизвестная команда")
@@ -225,4 +211,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
