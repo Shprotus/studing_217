@@ -3,374 +3,386 @@ import sys
 from dataclasses import dataclass, field
 from typing import Optional
 
-SEAT_PRICES = {"o": 300, "V": 600, "D": 300}
-CLOCK_RE = re.compile(r"^(\d{2}):(\d{2})$")
-COORD_RE = re.compile(r"^(\d+):(\d+)$")
+TIME_RE = re.compile(r"^(?P<h>\d{2}):(?P<m>\d{2})$")
+SEAT_RE = re.compile(r"^(?P<r>\d+):(?P<s>\d+)$")
 
 
-def _parse_hhmm(token: str) -> int:
-    match = CLOCK_RE.match(token)
-    if not match:
-        raise ValueError(f"неверный формат времени '{token}'")
-    hours = int(match.group(1))
-    minutes = int(match.group(2))
-    if hours > 23 or minutes > 59:
-        raise ValueError(f"время '{token}' вне диапазона 00:00–23:59")
-    return hours * 60 + minutes
+def parse_hhmm(raw: str) -> Optional[int]:
+    m = TIME_RE.match(raw)
+    if not m:
+        return None
+    h = int(m.group("h"))
+    mins = int(m.group("m"))
+    if not (0 <= h <= 23 and 0 <= mins <= 59):
+        return None
+    return h * 60 + mins
 
 
-def _format_hhmm(total_minutes: int) -> str:
-    wrapped = total_minutes % (24 * 60)
-    return f"{wrapped // 60:02d}:{wrapped % 60:02d}"
-
-
-class HallLayout:
-    def __init__(self, rows: list[str]) -> None:
-        self.rows = rows
-        self.max_cols = max((len(r) for r in rows), default=0)
-        self.total_seats = sum(
-            1 for r in rows for ch in r if ch in SEAT_PRICES
-        )
-
-    @classmethod
-    def from_file(cls, path: str) -> "HallLayout":
-        try:
-            with open(path, "r", encoding="utf-8") as fh:
-                raw_lines = fh.readlines()
-        except OSError as err:
-            print(f"Ошибка: не удалось открыть файл зала '{path}': {err}", file=sys.stderr)
-            sys.exit(1)
-
-        cleaned_rows: list[str] = []
-        for idx, raw in enumerate(raw_lines, start=1):
-            if idx == 1 and raw.startswith("\ufeff"):
-                raw = raw[1:]
-            stripped = raw.strip()
-            if not stripped:
-                continue
-            for ch in stripped:
-                if ch not in SEAT_PRICES and ch != ".":
-                    print(
-                        f"Ошибка: недопустимый символ '{ch}' в схеме зала (ряд {len(cleaned_rows) + 1})",
-                        file=sys.stderr,
-                    )
-                    sys.exit(1)
-            cleaned_rows.append(stripped)
-
-        if not cleaned_rows:
-            print("Ошибка: файл схемы зала пуст", file=sys.stderr)
-            sys.exit(1)
-
-        layout = cls(cleaned_rows)
-        if layout.total_seats == 0:
-            print("Ошибка: в схеме зала нет ни одного посадочного места", file=sys.stderr)
-            sys.exit(1)
-
-        return layout
-
-    def seat_price(self, row: int, seat: int) -> Optional[int]:
-        if row < 1 or row > len(self.rows):
-            return None
-        row_str = self.rows[row - 1]
-        if seat < 1 or seat > len(row_str):
-            return None
-        cell = row_str[seat - 1]
-        return SEAT_PRICES.get(cell)
-
-    def render_map(self, occupied: set[tuple[int, int]]) -> list[str]:
-        label_width = len(f"Ряд {len(self.rows)}: ")
-        header_cells = "".join(f"{col:<3}" for col in range(1, self.max_cols + 1)).rstrip()
-        lines = [" " * label_width + header_cells]
-
-        for r_idx, row_str in enumerate(self.rows, start=1):
-            prefix = f"Ряд {r_idx}: ".ljust(label_width)
-            cells: list[str] = []
-            for c_idx, ch in enumerate(row_str, start=1):
-                if ch == ".":
-                    symbol = " "
-                elif (r_idx, c_idx) in occupied:
-                    symbol = "x"
-                else:
-                    symbol = ch
-                cells.append(f"{symbol:<3}")
-            lines.append(prefix + "".join(cells).rstrip())
-
-        return lines
+def fmt_hhmm(total_mins: int) -> str:
+    return f"{(total_mins // 60) % 24:02d}:{total_mins % 60:02d}"
 
 
 @dataclass
-class ReservationTicket:
-    ticket_id: int
+class Hall:
+    rows: list[str]
+    total_seats: int
+    max_cols: int
+
+    def seat_type(self, r: int, s: int) -> Optional[str]:
+        if r < 1 or r > len(self.rows):
+            return None
+        row_str = self.rows[r - 1]
+        if s < 1 or s > len(row_str):
+            return None
+        ch = row_str[s - 1]
+        return None if ch == "." else ch
+
+    def seat_price(self, r: int, s: int) -> int:
+        st = self.seat_type(r, s)
+        return 600 if st == "V" else 300
+
+
+@dataclass
+class Booking:
+    booking_id: int
     session_name: str
-    customer: str
+    user: str
     row: int
     seat: int
     price: int
-    booked_at: int
-    state: str = "active"
-    cancelled_at: Optional[int] = None
+    created_at: int
+    status: str = "active"  # "active", "paid", "canceled", "expired"
+    ended_at: Optional[int] = None
 
-    @property
-    def expires_at(self) -> int:
-        return self.booked_at + 10
+    def check_expiration(self, current_time: int) -> None:
+        if self.status == "active" and current_time >= self.created_at + 10:
+            self.status = "expired"
+            self.ended_at = self.created_at + 10
 
-    def is_holding_seat(self, now: int) -> bool:
-        if self.state == "paid":
-            return True
-        if self.state == "active" and now < self.expires_at:
-            return True
-        return False
-
-    def history_entry(self, now: int) -> str:
-        if self.state == "paid":
-            tag = "(оплачено)"
-        elif self.state == "cancelled":
-            assert self.cancelled_at is not None
-            tag = f"(отменено в {_format_hhmm(self.cancelled_at)})"
-        elif now >= self.expires_at:
-            tag = f"(истекло в {_format_hhmm(self.expires_at)})"
-        else:
-            tag = "(активно)"
-
-        return f"  {_format_hhmm(self.booked_at)} {self.customer} \u2192 ряд {self.row}, место {self.seat} {tag}"
+    def is_occupying(self, current_time: int) -> bool:
+        self.check_expiration(current_time)
+        return self.status in ("active", "paid")
 
 
 @dataclass
-class ScreeningRoom:
+class Session:
     name: str
-    start_time: Optional[int]
-    tickets: list[ReservationTicket] = field(default_factory=list)
-
-    def active_occupied_coords(self, now: int) -> set[tuple[int, int]]:
-        return {
-            (t.row, t.seat)
-            for t in self.tickets
-            if t.is_holding_seat(now)
-        }
+    start_time: Optional[int] = None
+    bookings: list[Booking] = field(default_factory=list)
 
 
-class BoxOfficeController:
-    def __init__(self, layout: HallLayout) -> None:
-        self._layout = layout
-        self._clock = 0
-        self._sessions: dict[str, ScreeningRoom] = {}
-        self._tickets: dict[int, ReservationTicket] = {}
-        self._next_ticket_id = 1
+def load_hall(path: str) -> Hall:
+    try:
+        with open(path, "r", encoding="utf-8-sig") as f:
+            raw_lines = f.readlines()
+    except OSError as e:
+        print(f"Ошибка: не удалось открыть файл зала '{path}': {e}", file=sys.stderr)
+        sys.exit(1)
+    except UnicodeDecodeError:
+        print(f"Ошибка: файл зала '{path}' не в кодировке UTF-8", file=sys.stderr)
+        sys.exit(1)
 
-    def _cmd_time(self, raw_args: str) -> list[str]:
-        tokens = raw_args.split()
-        if len(tokens) != 1:
-            return ["ОШИБКА: команда time требует ровно один аргумент ЧЧ:ММ"]
-        try:
-            new_clock = _parse_hhmm(tokens[0])
-        except ValueError as err:
-            return [f"ОШИБКА: {err}"]
-        if new_clock < self._clock:
+    rows: list[str] = []
+    total_seats = 0
+    max_cols = 0
+
+    for raw in raw_lines:
+        line = raw.strip()
+        if not line:
+            continue
+        row_idx = len(rows) + 1
+        for ch in line:
+            if ch not in ("o", "V", "D", "."):
+                print(
+                    f"Ошибка: ряд {row_idx}: недопустимый символ '{ch}' в схеме зала",
+                    file=sys.stderr,
+                )
+                sys.exit(1)
+            if ch in ("o", "V", "D"):
+                total_seats += 1
+        rows.append(line)
+        if len(line) > max_cols:
+            max_cols = len(line)
+
+    if not rows or total_seats == 0:
+        print("Ошибка: в зале нет мест для бронирования", file=sys.stderr)
+        sys.exit(1)
+
+    return Hall(rows=rows, total_seats=total_seats, max_cols=max_cols)
+
+
+class CinemaSystem:
+    def __init__(self, hall: Hall):
+        self.hall = hall
+        self.current_time = 0
+        self.sessions: list[Session] = []
+        self.all_bookings: list[Booking] = []
+
+    def _find_session(self, name: str) -> Optional[Session]:
+        for s in self.sessions:
+            if s.name == name:
+                return s
+        return None
+
+    def _find_booking(self, booking_id: int) -> Optional[Booking]:
+        if 1 <= booking_id <= len(self.all_bookings):
+            return self.all_bookings[booking_id - 1]
+        return None
+
+    def _expire_all(self) -> None:
+        for b in self.all_bookings:
+            b.check_expiration(self.current_time)
+
+    def _is_seat_taken(self, sess: Session, r: int, s: int) -> bool:
+        for b in sess.bookings:
+            if b.row == r and b.seat == s and b.is_occupying(self.current_time):
+                return True
+        return False
+
+    def cmd_time(self, rest: str) -> list[str]:
+        parts = rest.split()
+        if len(parts) != 1:
+            return ["ОШИБКА: неверный формат команды time"]
+        new_time = parse_hhmm(parts[0])
+        if new_time is None:
+            return [f"ОШИБКА: некорректное время '{parts[0]}'"]
+        if new_time < self.current_time:
             return ["ОШИБКА: время не может идти назад"]
-        self._clock = new_clock
-        return [f"Время: {_format_hhmm(self._clock)}"]
+        self.current_time = new_time
+        self._expire_all()
+        return [f"Время: {fmt_hhmm(self.current_time)}"]
 
-    def _cmd_session(self, raw_args: str) -> list[str]:
-        tokens = raw_args.split()
-        if len(tokens) not in (1, 2):
+    def cmd_session(self, rest: str) -> list[str]:
+        parts = rest.split()
+        if not (1 <= len(parts) <= 2):
             return ["ОШИБКА: неверный формат команды session"]
-        name = tokens[0]
-        if name in self._sessions:
+        name = parts[0]
+        if self._find_session(name) is not None:
             return [f"ОШИБКА: сеанс '{name}' уже существует"]
 
-        start_min: Optional[int] = None
-        if len(tokens) == 2:
-            try:
-                start_min = _parse_hhmm(tokens[1])
-            except ValueError as err:
-                return [f"ОШИБКА: {err}"]
+        start_time: Optional[int] = None
+        if len(parts) == 2:
+            start_time = parse_hhmm(parts[1])
+            if start_time is None:
+                return [f"ОШИБКА: некорректное время начала сеанса '{parts[1]}'"]
 
-        self._sessions[name] = ScreeningRoom(name=name, start_time=start_min)
-        if start_min is None:
-            return [f"Сеанс {name} добавлен"]
-        return [f"Сеанс {name} добавлен (начало в {_format_hhmm(start_min)})"]
+        self.sessions.append(Session(name=name, start_time=start_time))
+        if start_time is not None:
+            return [f"Сеанс {name} добавлен (начало в {fmt_hhmm(start_time)})"]
+        return [f"Сеанс {name} добавлен"]
 
-    def _cmd_book(self, raw_args: str) -> list[str]:
-        parts = raw_args.split(None, 2)
+    def cmd_book(self, rest: str) -> list[str]:
+        self._expire_all()
+        parts = rest.split(maxsplit=2)
         if len(parts) < 3:
-            return ["ОШИБКА: недостаточно параметров для команды book"]
+            return ["ОШИБКА: неверный формат команды book"]
 
-        session_name, coords_spec, customer_raw = parts
-        customer = customer_raw.strip()
-        if not customer:
-            return ["ОШИБКА: не указано имя пользователя"]
+        sess_name, seats_token, user = parts[0], parts[1], parts[2].strip()
+        if not user:
+            return ["ОШИБКА: пустое имя пользователя"]
 
-        room = self._sessions.get(session_name)
-        if room is None:
-            return [f"ОШИБКА: сеанс '{session_name}' не найден"]
+        sess = self._find_session(sess_name)
+        if sess is None:
+            return [f"ОШИБКА: сеанс '{sess_name}' не найден"]
 
-        if room.start_time is not None and self._clock >= room.start_time:
-            return [f"ОШИБКА: бронирование на сеанс '{session_name}' закрыто"]
+        if sess.start_time is not None and self.current_time >= sess.start_time:
+            return [f"ОШИБКА: сеанс '{sess_name}' уже начался"]
 
-        raw_pairs = coords_spec.split(",")
-        parsed_targets: list[tuple[int, int, int]] = []
-        seen_coords: set[tuple[int, int]] = set()
-        occupied_now = room.active_occupied_coords(self._clock)
+        raw_coords = seats_token.split(",")
+        if not raw_coords or any(not c for c in raw_coords):
+            return ["ОШИБКА: некорректный список мест"]
 
-        for item in raw_pairs:
-            match = COORD_RE.match(item)
-            if not match:
-                return [f"ОШИБКА: неверный формат места '{item}'"]
-            r_num = int(match.group(1))
-            s_num = int(match.group(2))
-            coord = (r_num, s_num)
+        parsed_seats: list[tuple[int, int]] = []
+        for rc in raw_coords:
+            m = SEAT_RE.match(rc)
+            if not m:
+                return [f"ОШИБКА: некорректный формат места '{rc}'"]
+            r = int(m.group("r"))
+            s = int(m.group("s"))
+            if self.hall.seat_type(r, s) is None:
+                return [f"ОШИБКА: ряд {r}, место {s} не существует"]
+            if (r, s) in parsed_seats:
+                return [f"ОШИБКА: место {r}:{s} указано дважды"]
+            if self._is_seat_taken(sess, r, s):
+                return [f"ОШИБКА: ряд {r}, место {s} уже забронировано"]
+            parsed_seats.append((r, s))
 
-            if coord in seen_coords:
-                return [f"ОШИБКА: место ряд {r_num}, место {s_num} указано дважды"]
-            seen_coords.add(coord)
-
-            price = self._layout.seat_price(r_num, s_num)
-            if price is None:
-                return [f"ОШИБКА: ряд {r_num}, место {s_num} не существует"]
-
-            if coord in occupied_now:
-                return [f"ОШИБКА: ряд {r_num}, место {s_num} уже забронировано"]
-
-            parsed_targets.append((r_num, s_num, price))
-
-        responses: list[str] = []
-        for r_num, s_num, price in parsed_targets:
-            t_id = self._next_ticket_id
-            self._next_ticket_id += 1
-            ticket = ReservationTicket(
-                ticket_id=t_id,
-                session_name=session_name,
-                customer=customer,
-                row=r_num,
-                seat=s_num,
+        out: list[str] = []
+        for r, s in parsed_seats:
+            b_id = len(self.all_bookings) + 1
+            price = self.hall.seat_price(r, s)
+            b = Booking(
+                booking_id=b_id,
+                session_name=sess.name,
+                user=user,
+                row=r,
+                seat=s,
                 price=price,
-                booked_at=self._clock,
+                created_at=self.current_time,
             )
-            self._tickets[t_id] = ticket
-            room.tickets.append(ticket)
-            responses.append(
-                f"Бронь {t_id}: {customer}, сеанс {session_name}, ряд {r_num}, место {s_num}, {price} руб. - УСПЕШНО"
+            self.all_bookings.append(b)
+            sess.bookings.append(b)
+            out.append(
+                f"Бронь {b_id}: {user}, сеанс {sess.name}, ряд {r}, место {s}, {price} руб. - УСПЕШНО"
             )
+        return out
 
-        return responses
+    def cmd_pay(self, rest: str) -> list[str]:
+        self._expire_all()
+        parts = rest.split(maxsplit=1)
+        if len(parts) < 2 or not parts[0].isdigit():
+            return ["ОШИБКА: неверный формат команды pay"]
+        b_id = int(parts[0])
+        user = parts[1].strip()
+        if b_id <= 0 or not user:
+            return ["ОШИБКА: некорректный номер брони или имя"]
 
-    def _lookup_ticket(self, raw_args: str, action: str) -> tuple[Optional[ReservationTicket], Optional[str]]:
-        parts = raw_args.split(None, 1)
-        if len(parts) < 2:
-            return None, f"ОШИБКА: команда {action} требует номер брони и имя"
-        id_token, customer_raw = parts
-        customer = customer_raw.strip()
-        if not id_token.isdigit() or not customer:
-            return None, f"ОШИБКА: некорректные параметры команды {action}"
+        b = self._find_booking(b_id)
+        if b is None:
+            return [f"ОШИБКА: бронь {b_id} не найдена"]
+        if b.user != user:
+            return ["ОШИБКА: имя пользователя не совпадает с бронью"]
+        if b.status != "active":
+            return [f"ОШИБКА: бронь {b_id} нельзя оплатить (статус: {b.status})"]
 
-        ticket = self._tickets.get(int(id_token))
-        if ticket is None:
-            return None, f"ОШИБКА: бронь {id_token} не найдена"
-        if ticket.customer != customer:
-            return None, f"ОШИБКА: бронь {id_token} оформлена на другого пользователя"
-        return ticket, None
+        b.status = "paid"
+        return [f"Бронь {b_id} оплачена"]
 
-    def _cmd_pay(self, raw_args: str) -> list[str]:
-        ticket, err = self._lookup_ticket(raw_args, "pay")
-        if err is not None or ticket is None:
-            return [err or "ОШИБКА: неверная команда pay"]
+    def cmd_cancel(self, rest: str) -> list[str]:
+        self._expire_all()
+        parts = rest.split(maxsplit=1)
+        if len(parts) < 2 or not parts[0].isdigit():
+            return ["ОШИБКА: неверный формат команды cancel"]
+        b_id = int(parts[0])
+        user = parts[1].strip()
+        if b_id <= 0 or not user:
+            return ["ОШИБКА: некорректный номер брони или имя"]
 
-        if ticket.state == "paid":
-            return [f"ОШИБКА: бронь {ticket.ticket_id} уже оплачена"]
-        if ticket.state == "cancelled":
-            return [f"ОШИБКА: бронь {ticket.ticket_id} уже отменена"]
-        if self._clock >= ticket.expires_at:
-            return [f"ОШИБКА: срок оплаты брони {ticket.ticket_id} истёк"]
+        b = self._find_booking(b_id)
+        if b is None:
+            return [f"ОШИБКА: бронь {b_id} не найдена"]
+        if b.user != user:
+            return ["ОШИБКА: имя пользователя не совпадает с бронью"]
+        if b.status not in ("active", "paid"):
+            return [f"ОШИБКА: бронь {b_id} уже не активна"]
 
-        ticket.state = "paid"
-        return [f"Бронь {ticket.ticket_id} оплачена"]
+        b.status = "canceled"
+        b.ended_at = self.current_time
+        return [f"Бронь {b_id} отменена"]
 
-    def _cmd_cancel(self, raw_args: str) -> list[str]:
-        ticket, err = self._lookup_ticket(raw_args, "cancel")
-        if err is not None or ticket is None:
-            return [err or "ОШИБКА: неверная команда cancel"]
+    def cmd_free(self, rest: str) -> list[str]:
+        self._expire_all()
+        parts = rest.split()
+        if len(parts) != 1:
+            return ["ОШИБКА: неверный формат команды free"]
+        sess = self._find_session(parts[0])
+        if sess is None:
+            return [f"ОШИБКА: сеанс '{parts[0]}' не найден"]
 
-        if ticket.state == "cancelled":
-            return [f"ОШИБКА: бронь {ticket.ticket_id} уже отменена"]
-        if ticket.state == "active" and self._clock >= ticket.expires_at:
-            return [f"ОШИБКА: бронь {ticket.ticket_id} уже истекла"]
+        taken = sum(1 for b in sess.bookings if b.is_occupying(self.current_time))
+        free_cnt = self.hall.total_seats - taken
+        return [f"Свободно мест: {free_cnt} из {self.hall.total_seats}"]
 
-        ticket.state = "cancelled"
-        ticket.cancelled_at = self._clock
-        return [f"Бронь {ticket.ticket_id} отменена"]
+    def cmd_show(self, rest: str) -> list[str]:
+        self._expire_all()
+        parts = rest.split()
+        if len(parts) != 1:
+            return ["ОШИБКА: неверный формат команды show"]
+        sess = self._find_session(parts[0])
+        if sess is None:
+            return [f"ОШИБКА: сеанс '{parts[0]}' не найден"]
 
-    def _get_single_session(self, raw_args: str, cmd_name: str) -> tuple[Optional[ScreeningRoom], Optional[str]]:
-        tokens = raw_args.split()
-        if len(tokens) != 1:
-            return None, f"ОШИБКА: команда {cmd_name} требует одно название сеанса"
-        room = self._sessions.get(tokens[0])
-        if room is None:
-            return None, f"ОШИБКА: сеанс '{tokens[0]}' не найден"
-        return room, None
+        num_rows = len(self.hall.rows)
+        prefix_width = len(f"Ряд {num_rows}: ")
 
-    def _cmd_show(self, raw_args: str) -> list[str]:
-        room, err = self._get_single_session(raw_args, "show")
-        if err is not None or room is None:
-            return [err or "ОШИБКА: неверная команда show"]
-        occupied = room.active_occupied_coords(self._clock)
-        return self._layout.render_map(occupied)
+        header_cells = "".join(f"{col:<3}" for col in range(1, self.hall.max_cols + 1))
+        lines = [(" " * prefix_width + header_cells).rstrip()]
 
-    def _cmd_free(self, raw_args: str) -> list[str]:
-        room, err = self._get_single_session(raw_args, "free")
-        if err is not None or room is None:
-            return [err or "ОШИБКА: неверная команда free"]
-        busy_count = len(room.active_occupied_coords(self._clock))
-        free_count = self._layout.total_seats - busy_count
-        return [f"Свободно мест: {free_count} из {self._layout.total_seats}"]
+        for r_idx, row_str in enumerate(self.hall.rows, 1):
+            prefix = f"Ряд {r_idx}:".ljust(prefix_width)
+            cells: list[str] = []
+            for s_idx, ch in enumerate(row_str, 1):
+                if ch == ".":
+                    sym = " "
+                elif self._is_seat_taken(sess, r_idx, s_idx):
+                    sym = "x"
+                else:
+                    sym = ch
+                cells.append(f"{sym:<3}")
+            lines.append((prefix + "".join(cells)).rstrip())
 
-    def _cmd_history(self, raw_args: str) -> list[str]:
-        room, err = self._get_single_session(raw_args, "history")
-        if err is not None or room is None:
-            return [err or "ОШИБКА: неверная команда history"]
-        if not room.tickets:
+        return lines
+
+    def cmd_history(self, rest: str) -> list[str]:
+        self._expire_all()
+        parts = rest.split()
+        if len(parts) != 1:
+            return ["ОШИБКА: неверный формат команды history"]
+        sess = self._find_session(parts[0])
+        if sess is None:
+            return [f"ОШИБКА: сеанс '{parts[0]}' не найден"]
+
+        if not sess.bookings:
             return ["История пуста"]
-        return [t.history_entry(self._clock) for t in room.tickets]
 
-    def process_line(self, line: str) -> list[str]:
-        stripped = line.strip()
-        if not stripped:
+        lines: list[str] = []
+        for b in sess.bookings:
+            t_str = fmt_hhmm(b.created_at)
+            if b.status == "active":
+                st_str = "активно"
+            elif b.status == "paid":
+                st_str = "оплачено"
+            elif b.status == "canceled":
+                st_str = f"отменено в {fmt_hhmm(b.ended_at or 0)}"
+            else:
+                st_str = f"истекло в {fmt_hhmm(b.ended_at or 0)}"
+            lines.append(f"  {t_str} {b.user} \u2192 ряд {b.row}, место {b.seat} ({st_str})")
+        return lines
+
+    def execute_line(self, raw_line: str) -> list[str]:
+        line = raw_line.strip()
+        if not line:
             return []
 
-        parts = stripped.split(None, 1)
+        parts = line.split(maxsplit=1)
         cmd = parts[0]
         rest = parts[1] if len(parts) > 1 else ""
 
-        handlers = {
-            "time": self._cmd_time,
-            "session": self._cmd_session,
-            "book": self._cmd_book,
-            "pay": self._cmd_pay,
-            "cancel": self._cmd_cancel,
-            "show": self._cmd_show,
-            "free": self._cmd_free,
-            "history": self._cmd_history,
-        }
-        handler = handlers.get(cmd)
-        if handler is None:
-            return [f"ОШИБКА: неизвестная команда '{cmd}'"]
-        return handler(rest)
+        if cmd == "time":
+            return self.cmd_time(rest)
+        if cmd == "session":
+            return self.cmd_session(rest)
+        if cmd == "book":
+            return self.cmd_book(rest)
+        if cmd == "pay":
+            return self.cmd_pay(rest)
+        if cmd == "cancel":
+            return self.cmd_cancel(rest)
+        if cmd == "free":
+            return self.cmd_free(rest)
+        if cmd == "show":
+            return self.cmd_show(rest)
+        if cmd == "history":
+            return self.cmd_history(rest)
+
+        return [f"ОШИБКА: неизвестная команда '{cmd}'"]
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = sys.argv[1:] if argv is None else argv
+def main() -> int:
+    args = sys.argv[1:]
     if len(args) != 1:
         print("Ошибка: укажите ровно один аргумент — файл схемы зала", file=sys.stderr)
         return 2
 
-    layout = HallLayout.from_file(args[0])
-    controller = BoxOfficeController(layout)
+    hall = load_hall(args[0])
+    system = CinemaSystem(hall)
 
-    for line_no, raw_line in enumerate(sys.stdin, start=1):
+    for line_no, raw_line in enumerate(sys.stdin, 1):
         if line_no == 1 and raw_line.startswith("\ufeff"):
             raw_line = raw_line[1:]
         if not raw_line.strip():
             continue
-        for out_line in controller.process_line(raw_line):
+        for out_line in system.execute_line(raw_line):
             print(out_line)
 
     return 0
