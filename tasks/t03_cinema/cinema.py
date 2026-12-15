@@ -32,6 +32,10 @@ def fmt_hhmm(total_mins: int) -> str:
     return f"{(total_mins // 60) % 24:02d}:{total_mins % 60:02d}"
 
 
+class HallError(Exception):
+    """Ошибка загрузки схемы зала: решение о завершении программы принимает main()."""
+
+
 @dataclass
 class Hall:
     rows: list[str]
@@ -50,6 +54,38 @@ class Hall:
     def seat_price(self, r: int, s: int) -> int:
         st = self.seat_type(r, s)
         return 600 if st == "V" else 300
+
+    @classmethod
+    def from_file(cls, path: str) -> "Hall":
+        try:
+            with open(path, "r", encoding="utf-8-sig") as f:
+                raw_lines = f.readlines()
+        except OSError as e:
+            raise HallError(f"не удалось открыть файл зала '{path}': {e}") from e
+        except UnicodeDecodeError as e:
+            raise HallError(f"файл зала '{path}' не в кодировке UTF-8") from e
+
+        rows: list[str] = []
+        total_seats = 0
+        max_cols = 0
+
+        for raw in raw_lines:
+            line = raw.strip()
+            if not line:
+                continue
+            row_idx = len(rows) + 1
+            for ch in line:
+                if ch not in ("o", "V", "D", "."):
+                    raise HallError(f"ряд {row_idx}: недопустимый символ '{ch}' в схеме зала")
+                if ch in ("o", "V", "D"):
+                    total_seats += 1
+            rows.append(line)
+            max_cols = max(max_cols, len(line))
+
+        if not rows or total_seats == 0:
+            raise HallError("в зале нет мест для бронирования")
+
+        return cls(rows=rows, total_seats=total_seats, max_cols=max_cols)
 
 
 @dataclass
@@ -79,46 +115,6 @@ class Session:
     name: str
     start_time: Optional[int] = None
     bookings: list[Booking] = field(default_factory=list)
-
-
-def load_hall(path: str) -> Hall:
-    try:
-        with open(path, "r", encoding="utf-8-sig") as f:
-            raw_lines = f.readlines()
-    except OSError as e:
-        print(f"Ошибка: не удалось открыть файл зала '{path}': {e}", file=sys.stderr)
-        sys.exit(1)
-    except UnicodeDecodeError:
-        print(f"Ошибка: файл зала '{path}' не в кодировке UTF-8", file=sys.stderr)
-        sys.exit(1)
-
-    rows: list[str] = []
-    total_seats = 0
-    max_cols = 0
-
-    for raw in raw_lines:
-        line = raw.strip()
-        if not line:
-            continue
-        row_idx = len(rows) + 1
-        for ch in line:
-            if ch not in ("o", "V", "D", "."):
-                print(
-                    f"Ошибка: ряд {row_idx}: недопустимый символ '{ch}' в схеме зала",
-                    file=sys.stderr,
-                )
-                sys.exit(1)
-            if ch in ("o", "V", "D"):
-                total_seats += 1
-        rows.append(line)
-        if len(line) > max_cols:
-            max_cols = len(line)
-
-    if not rows or total_seats == 0:
-        print("Ошибка: в зале нет мест для бронирования", file=sys.stderr)
-        sys.exit(1)
-
-    return Hall(rows=rows, total_seats=total_seats, max_cols=max_cols)
 
 
 class CinemaSystem:
@@ -386,7 +382,11 @@ def main() -> int:
         print("Ошибка: укажите ровно один аргумент — файл схемы зала", file=sys.stderr)
         return 2
 
-    hall = load_hall(args[0])
+    try:
+        hall = Hall.from_file(args[0])
+    except HallError as e:
+        print(f"Ошибка: {e}", file=sys.stderr)
+        return 1
     system = CinemaSystem(hall)
 
     for line_no, raw_line in enumerate(sys.stdin, 1):
