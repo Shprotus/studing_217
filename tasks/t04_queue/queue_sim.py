@@ -190,7 +190,7 @@ def simulate(customers, cashiers, max_queue, close):
         "arrived": arrived,
         "served": count,
         "balked": balked,
-        "avg_wait": sum(waits) / arrived if arrived else 0.0,
+        "avg_wait": sum(waits) / count if count else 0.0,
         "max_wait": max(waits) if count else 0.0,
         "min_wait": min(waits) if count else 0.0,
         "max_queue": longest,
