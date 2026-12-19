@@ -1,0 +1,9 @@
+time 14:20
+session S1 19:00
+book S1 3:5 Ivanov
+book S1 3:5 Petrov
+time 14:22
+cancel 1 Ivanov
+book S1 3:5 Petrov
+show S1
+history S1
