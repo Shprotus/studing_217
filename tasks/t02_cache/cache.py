@@ -1,20 +1,19 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Задача 2. Справочник товаров (LRU-кэш) — свои структуры данных.
-Запуск:
-    python cache.py КАТАЛОГ [--size N] [--delay СЕК]
+Задача 2. Справочник товаров (LRU-кэш) — стратегия открытой адресации.
 """
 
 import sys
 import time
 
 
-class ChainedHashTable:
+class OpenAddressingTable:
     def __init__(self, initial_capacity=16):
         self.capacity = initial_capacity
         self.size = 0
-        self.buckets = [[] for _ in range(self.capacity)]
+        self.keys = [None] * self.capacity
+        self.values = [None] * self.capacity
 
     @staticmethod
     def _hash(key, capacity):
@@ -23,43 +22,53 @@ class ChainedHashTable:
             h = (h * 31 + ord(ch)) % 1000000007
         return h % capacity
 
+    def _find_slot(self, key):
+        idx = self._hash(key, self.capacity)
+        for _ in range(self.capacity):
+            k = self.keys[idx]
+            if k is None or k == key:
+                return idx
+            idx = (idx + 1) % self.capacity
+        return -1
+
     def _rehash(self):
+        old_keys = self.keys
+        old_values = self.values
         new_capacity = self.capacity * 2
-        new_buckets = [[] for _ in range(new_capacity)]
-        for bucket in self.buckets:
-            for k, v in bucket:
-                idx = self._hash(k, new_capacity)
-                new_buckets[idx].append((k, v))
-        self.buckets = new_buckets
         self.capacity = new_capacity
+        self.keys = [None] * new_capacity
+        self.values = [None] * new_capacity
+        self.size = 0
+        for k, v in zip(old_keys, old_values):
+            if k is not None:
+                self.put(k, v)
 
     def get(self, key, default=None):
-        idx = self._hash(key, self.capacity)
-        for k, v in self.buckets[idx]:
-            if k == key:
-                return v
-        return default
+        idx = self._find_slot(key)
+        if idx == -1 or self.keys[idx] is None:
+            return default
+        return self.values[idx]
 
     def put(self, key, value):
-        idx = self._hash(key, self.capacity)
-        for i, (k, v) in enumerate(self.buckets[idx]):
-            if k == key:
-                self.buckets[idx][i] = (k, value)
-                return
-        self.buckets[idx].append((key, value))
-        self.size += 1
+        idx = self._find_slot(key)
+        if idx == -1:
+            self._rehash()
+            idx = self._find_slot(key)
+        if self.keys[idx] is None:
+            self.size += 1
+        self.keys[idx] = key
+        self.values[idx] = value
         if self.size > self.capacity * 0.75:
             self._rehash()
 
     def delete(self, key):
-        idx = self._hash(key, self.capacity)
-        bucket = self.buckets[idx]
-        for i, (k, _) in enumerate(bucket):
-            if k == key:
-                del bucket[i]
-                self.size -= 1
-                return True
-        return False
+        idx = self._find_slot(key)
+        if idx == -1 or self.keys[idx] is None:
+            return False
+        self.keys[idx] = None
+        self.values[idx] = None
+        self.size -= 1
+        return True
 
 
 class Node:
@@ -76,7 +85,7 @@ class LRUCache:
     def __init__(self, limit):
         self.limit = limit
         self.count = 0
-        self.index = ChainedHashTable()
+        self.index = OpenAddressingTable()
         self.head = Node(None, None)
         self.tail = Node(None, None)
         self.head.next = self.tail
@@ -136,7 +145,6 @@ class LRUCache:
 
 
 def fmt_number(n):
-    """Форматирует целое число с пробелом между разрядами: 1000 -> '1 000'."""
     s = str(n)
     out = []
     while len(s) > 3:
@@ -186,7 +194,7 @@ def parse_args(argv):
 
 
 def load_catalog(filename):
-    catalog = ChainedHashTable()
+    catalog = OpenAddressingTable()
     try:
         with open(filename, 'r', encoding='utf-8') as f:
             for lineno, raw in enumerate(f, start=1):
@@ -229,7 +237,6 @@ def main(argv):
         if stripped == '':
             continue
 
-        # Команды — строго строчными буквами
         if stripped == 'list':
             keys = cache.list_keys()
             limit_str = fmt_number(cache.limit)
