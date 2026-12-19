@@ -275,6 +275,7 @@ def print_report(stats, cashiers, seed=None):
         for i in range(cashiers):
             served = stats['served_by'][i]
             word = plural(served, 'покупателя', 'покупателей', 'покупателей')
+            # исправлено: банковское округление как в f-строке
             load = f"{stats['loads'][i] * 100:.0f}"
             print(f"  Кассир {i+1}: обслужил {fmt_num(served)} {word}, загрузка {load}%")
 
