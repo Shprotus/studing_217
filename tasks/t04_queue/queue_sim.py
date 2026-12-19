@@ -147,6 +147,7 @@ def simulate(customers, cashiers, max_queue, close):
     def start(cashier, begin, arrival, service):
         nonlocal last_end
         waits.append(begin - arrival)
+        print(f"старт: кассир {cashier + 1}, время {begin}", file=sys.stderr)
         services.append(service)
         served[cashier] += 1
         work[cashier] += service
