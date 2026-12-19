@@ -82,16 +82,50 @@ class UsageError(ValueError):
     """Неверные аргументы командной строки."""
 
 
+def assign_platforms(trains):
+    """Раздаёт поезда по платформам; возвращает списки поездов по номерам платформ."""
+    order = sorted(range(len(trains)), key=lambda i: (trains[i][1], i))
+    busy = []   # (конец стоянки, номер платформы)
+    free = []   # номера свободных платформ
+    platforms = []
+    for index in order:
+        name, arrival, departure, end = trains[index]
+        while busy and busy[0][0] <= arrival:
+            heapq.heappush(free, heapq.heappop(busy)[1])
+        if free:
+            number = heapq.heappop(free)
+        else:
+            platforms.append([])
+            number = len(platforms) - 1
+        platforms[number].append(trains[index])
+        heapq.heappush(busy, (end, number))
+    return platforms
+
+
+def build_report(platforms):
+    """Текст результата: число платформ и распределение поездов."""
+    lines = [f"Минимальное количество платформ: {len(platforms)}"]
+    if platforms:
+        lines.append("")
+        lines.append("Распределение по платформам:")
+        for number, items in enumerate(platforms, 1):
+            parts = [f"{name} ({format_time(arrival)}–{format_time(departure)})"
+                     for name, arrival, departure, end in items]
+            lines.append(f"  Платформа {number}: " + ", ".join(parts))
+    return "\n".join(lines)
+
+
 def main(argv):
     try:
         text = read_input(argv)
-        parse_schedule(text)
+        trains = parse_schedule(text)
     except UsageError as error:
         print(f"Ошибка: {error}", file=sys.stderr)
         return 2
     except ScheduleError as error:
         print(f"Ошибка: {error}", file=sys.stderr)
         return 1
+    sys.stdout.write(build_report(assign_platforms(trains)) + "\n")
     return 0
 
 
