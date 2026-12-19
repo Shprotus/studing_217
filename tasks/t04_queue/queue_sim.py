@@ -176,6 +176,7 @@ def simulate(customers, cashiers, max_queue, close):
             longest = max(longest, len(queue))
         else:
             balked += 1
+            print(f"ушёл: время {arrival}", file=sys.stderr)
     release(math.inf)
 
     duration = last_end
