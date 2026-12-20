@@ -15,7 +15,7 @@ def parse_time(s):
         raise ValueError(f"неверный формат времени '{s}' (ожидается ЧЧ:ММ)")
     h = parse_uint(parts[0])
     m = parse_uint(parts[1])
-    if h is None or m is None:
+    if h is None or m is None:  # указывает ли h или m на None
         raise ValueError(f"время должно состоять из цифр '{s}'")
     if not (0 <= h <= 23 and 0 <= m <= 59):
         raise ValueError(f"некорректное время '{s}'")
@@ -234,12 +234,86 @@ def handle_cancel(rest, state):
     print(f"Бронь {b['id']} отменена")
 
 
+def handle_show(rest, state):
+    tokens = rest.split()
+    if len(tokens) != 1:
+        print("ОШИБКА: ожидается формат 'show СЕАНС'")
+        return
+    sess_name = tokens[0]
+    if sess_name not in state["sessions"]:
+        print(f"ОШИБКА: сеанс '{sess_name}' не найден")
+        return
+    session = state["sessions"][sess_name]
+    hall_rows = state["hall_rows"]
+    max_cols = state["max_cols"]
+    label_width = state["label_width"]
+    header_cols = "".join(f"{col:<3}" for col in range(1, max_cols + 1)).rstrip()
+    print(" " * label_width + header_cols)
+    for r_idx, row_str in enumerate(hall_rows, 1):
+        prefix = f"Ряд {r_idx}: ".ljust(label_width)
+        cells = []
+        for c_idx, ch in enumerate(row_str, 1):
+            if (r_idx, c_idx) in session["occupied"]:
+                sym = "x"
+            elif ch == ".":
+                sym = " "
+            else:
+                sym = ch
+            cells.append(f"{sym:<3}")
+        print(prefix + "".join(cells).rstrip())
+
+
+def handle_free(rest, state):
+    tokens = rest.split()
+    if len(tokens) != 1:
+        print("ОШИБКА: ожидается формат 'free СЕАНС'")
+        return
+    sess_name = tokens[0]
+    if sess_name not in state["sessions"]:
+        print(f"ОШИБКА: сеанс '{sess_name}' не найден")
+        return
+    session = state["sessions"][sess_name]
+    total_seats = state["total_seats"]
+    free_count = total_seats - len(session["occupied"])
+    print(f"Свободно мест: {free_count} из {total_seats}")
+
+
+def handle_history(rest, state):
+    tokens = rest.split()
+    if len(tokens) != 1:
+        print("ОШИБКА: ожидается формат 'history СЕАНС'")
+        return
+    sess_name = tokens[0]
+    if sess_name not in state["sessions"]:
+        print(f"ОШИБКА: сеанс '{sess_name}' не найден")
+        return
+    history_list = state["sessions"][sess_name]["history"]
+    if not history_list:
+        print("История пуста")
+        return
+    for b in history_list:
+        if b["status"] == "active":
+            st = "активно"
+        elif b["status"] == "paid":
+            st = "оплачено"
+        elif b["status"] == "cancelled":
+            st = f"отменено в {format_time(b['cancelled_at'])}"
+        else:
+            st = f"истекло в {format_time(b['expired_at'])}"
+        print(
+            f"  {format_time(b['created_at'])} {b['user']} \u2192 ряд {b['row']}, место {b['col']} ({st})"
+        )
+
+
 HANDLERS = {
     "time": handle_time,
     "session": handle_session,
     "book": handle_book,
     "pay": handle_pay,
     "cancel": handle_cancel,
+    "show": handle_show,
+    "free": handle_free,
+    "history": handle_history,
 }
 
 
