@@ -50,6 +50,15 @@ def load_hall(path):
     return rows, total_seats
 
 
+def update_expirations(bookings, current_time):
+    for b in bookings:
+        if b["status"] == "active" and current_time >= b["created_at"] + 10:
+            b["status"] = "expired"
+            b["expired_at"] = b["created_at"] + 10
+            session = b["session"]
+            session["occupied"].pop((b["row"], b["col"]), None)
+
+
 def handle_time(rest, state):
     tokens = rest.split()
     if len(tokens) != 1:
@@ -66,6 +75,7 @@ def handle_time(rest, state):
         )
         return
     state["current_time"] = new_time
+    update_expirations(state["bookings"], state["current_time"])
     print(f"Время: {format_time(state['current_time'])}")
 
 
@@ -93,9 +103,143 @@ def handle_session(rest, state):
         print(f"Сеанс {name} добавлен (начало в {format_time(start_time)})")
 
 
+def handle_book(rest, state):
+    book_parts = rest.split(None, 2)
+    if len(book_parts) < 3:
+        print("ОШИБКА: ожидается формат 'book СЕАНС РЯД:МЕСТО[,РЯД:МЕСТО…] ИМЯ'")
+        return
+    sess_name, seats_spec, user = (
+        book_parts[0],
+        book_parts[1],
+        book_parts[2].strip(),
+    )
+    if not user:
+        print("ОШИБКА: не указано имя пользователя")
+        return
+    sessions = state["sessions"]
+    if sess_name not in sessions:
+        print(f"ОШИБКА: сеанс '{sess_name}' не найден")
+        return
+
+    session = sessions[sess_name]
+    current_time = state["current_time"]
+    if session["start"] is not None and current_time >= session["start"]:
+        print(
+            f"ОШИБКА: бронирование на сеанс '{sess_name}' закрыто (начало в {format_time(session['start'])})"
+        )
+        return
+
+    hall_rows = state["hall_rows"]
+    num_rows = len(hall_rows)
+    seat_tokens = seats_spec.split(",")
+    parsed_seats = []
+    seen_in_request = set()
+    error_msg = None
+
+    for item in seat_tokens:
+        coords = item.split(":")
+        r = parse_uint(coords[0]) if len(coords) == 2 else None
+        c = parse_uint(coords[1]) if len(coords) == 2 else None
+        if r is None or c is None:
+            error_msg = f"некорректный формат места '{item}'"
+            break
+        if not (1 <= r <= num_rows and 1 <= c <= len(hall_rows[r - 1])):
+            error_msg = f"ряд {r}, место {c} не существует"
+            break
+        cell_type = hall_rows[r - 1][c - 1]
+        if cell_type == ".":
+            error_msg = f"ряд {r}, место {c} является проходом"
+            break
+        if (r, c) in seen_in_request:
+            error_msg = f"ряд {r}, место {c} указано дважды"
+            break
+        if (r, c) in session["occupied"]:
+            error_msg = f"ряд {r}, место {c} уже забронировано"
+            break
+        seen_in_request.add((r, c))
+        parsed_seats.append((r, c, PRICES[cell_type]))
+
+    if error_msg is not None:
+        print(f"ОШИБКА: {error_msg}")
+        return
+
+    bookings = state["bookings"]
+    for r, c, price in parsed_seats:
+        booking_id = len(bookings) + 1
+        booking = {
+            "id": booking_id,
+            "user": user,
+            "sess_name": sess_name,
+            "session": session,
+            "row": r,
+            "col": c,
+            "price": price,
+            "created_at": current_time,
+            "status": "active",
+            "cancelled_at": None,
+            "expired_at": None,
+        }
+        bookings.append(booking)
+        session["occupied"][(r, c)] = booking
+        session["history"].append(booking)
+        print(
+            f"Бронь {booking_id}: {user}, сеанс {sess_name}, ряд {r}, место {c}, {price} руб. - УСПЕШНО"
+        )
+
+
+def resolve_booking_for_action(cmd_name, rest, bookings):
+    action_parts = rest.split(None, 1)
+    bid = parse_uint(action_parts[0]) if len(action_parts) >= 2 else None
+    if bid is None:
+        print(f"ОШИБКА: ожидается формат '{cmd_name} НОМЕР ИМЯ'")
+        return None
+    user = action_parts[1].strip()
+    if not user:
+        print(f"ОШИБКА: ожидается формат '{cmd_name} НОМЕР ИМЯ'")
+        return None
+    if not (1 <= bid <= len(bookings)):
+        print(f"ОШИБКА: бронь {bid} не найдена")
+        return None
+    booking = bookings[bid - 1]
+    if booking["user"] != user:
+        print(f"ОШИБКА: бронь {bid} принадлежит другому пользователю")
+        return None
+    if booking["status"] == "expired":
+        print(f"ОШИБКА: бронь {bid} уже истекла")
+        return None
+    if booking["status"] == "cancelled":
+        print(f"ОШИБКА: бронь {bid} уже отменена")
+        return None
+    return booking
+
+
+def handle_pay(rest, state):
+    b = resolve_booking_for_action("pay", rest, state["bookings"])
+    if b is None:
+        return
+    if b["status"] == "paid":
+        print(f"ОШИБКА: бронь {b['id']} уже оплачена")
+        return
+    b["status"] = "paid"
+    print(f"Бронь {b['id']} оплачена")
+
+
+def handle_cancel(rest, state):
+    b = resolve_booking_for_action("cancel", rest, state["bookings"])
+    if b is None:
+        return
+    b["status"] = "cancelled"
+    b["cancelled_at"] = state["current_time"]
+    b["session"]["occupied"].pop((b["row"], b["col"]), None)
+    print(f"Бронь {b['id']} отменена")
+
+
 HANDLERS = {
     "time": handle_time,
     "session": handle_session,
+    "book": handle_book,
+    "pay": handle_pay,
+    "cancel": handle_cancel,
 }
 
 
