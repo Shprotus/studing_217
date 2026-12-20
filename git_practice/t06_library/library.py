@@ -49,7 +49,7 @@ class Library:
         )
 
     def borrow(self, isbn, reader, day):
-        if self.available(isbn) < 0:
+        if self.available(isbn) <= 0:
             raise LibraryError(f"нет свободных экземпляров «{self._titles[isbn]}»")
         if (isbn, reader) in self._loans:
             raise LibraryError(f"{reader} уже взял «{self._titles[isbn]}»")
