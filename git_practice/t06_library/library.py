@@ -5,12 +5,13 @@
 
     python library.py samples/catalog.txt
 """
+
 from __future__ import annotations
 
 import sys
 
-LOAN_DAYS = 14          # срок выдачи, дней
-FINE_PER_DAY = 10       # штраф за день просрочки, руб.
+LOAN_DAYS = 14  # срок выдачи, дней
+FINE_PER_DAY = 10  # штраф за день просрочки, руб.
 
 
 class LibraryError(Exception):
@@ -19,9 +20,9 @@ class LibraryError(Exception):
 
 class Library:
     def __init__(self):
-        self._titles = {}        # isbn → название
-        self._copies = {}        # isbn → всего экземпляров
-        self._loans = {}         # (isbn, читатель) → день выдачи
+        self._titles = {}  # isbn → название
+        self._copies = {}  # isbn → всего экземпляров
+        self._loans = {}  # (isbn, читатель) → день выдачи
 
     def add_book(self, isbn, title, copies=1):
         """Добавить книгу; повторный ISBN с тем же названием добавляет экземпляры."""
@@ -43,7 +44,9 @@ class Library:
 
     def find(self, query):
         query = query.strip()
-        return sorted(isbn for isbn, title in self._titles.items() if query in title.lower())
+        return sorted(
+            isbn for isbn, title in self._titles.items() if query in title.lower()
+        )
 
     def borrow(self, isbn, reader, day):
         if self.available(isbn) < 0:
@@ -59,7 +62,7 @@ class Library:
         if day < start:
             raise LibraryError(f"день возврата {day} раньше дня выдачи {start}")
         del self._loans[(isbn, reader)]
-        overdue = day - start - LOAN_DAYS + 1
+        overdue = day - start - LOAN_DAYS
         return max(overdue, 0) * FINE_PER_DAY
 
     def loans_of(self, reader):
@@ -78,7 +81,9 @@ def load_catalog(lines):
             continue
         parts = [part.strip() for part in line.split(";")]
         if len(parts) != 3 or not parts[2].isdigit():
-            raise LibraryError(f"строка {number}: ожидается «ISBN; название; экземпляров»")
+            raise LibraryError(
+                f"строка {number}: ожидается «ISBN; название; экземпляров»"
+            )
         library.add_book(parts[0], parts[1], int(parts[2]))
     return library
 

@@ -78,7 +78,6 @@ def test_return_in_time(lib):
     assert lib.loans_of("Иванов") == []
 
 
-@pytest.mark.skip(reason="уточнить у заказчика")
 def test_return_on_last_day_has_no_fine(lib):
     lib.borrow("333", "Иванов", 1)
     assert lib.return_book("333", "Иванов", 15) == 0
@@ -107,7 +106,9 @@ def test_loans_of_sorted(lib):
 
 
 def test_load_catalog():
-    library = load_catalog(["111; Война и мир; 2\n", "\n", "222; Мастер и Маргарита; 1\n"])
+    library = load_catalog(
+        ["111; Война и мир; 2\n", "\n", "222; Мастер и Маргарита; 1\n"]
+    )
     assert library.available("111") == 2
     with pytest.raises(LibraryError):
         load_catalog(["111; Война и мир\n"])
@@ -115,9 +116,13 @@ def test_load_catalog():
 
 def test_main(tmp_path, capsys):
     path = tmp_path / "catalog.txt"
-    path.write_text("222; Мастер и Маргарита; 1\n111; Война и мир; 2\n", encoding="utf-8")
+    path.write_text(
+        "222; Мастер и Маргарита; 1\n111; Война и мир; 2\n", encoding="utf-8"
+    )
     assert main([str(path)]) == 0
-    assert capsys.readouterr().out.splitlines() == ["111  Война и мир - свободно: 2",
-                                                    "222  Мастер и Маргарита - свободно: 1"]
+    assert capsys.readouterr().out.splitlines() == [
+        "111  Война и мир - свободно: 2",
+        "222  Мастер и Маргарита - свободно: 1",
+    ]
     assert main([]) == 2
     assert main([str(tmp_path / "нет.txt")]) == 1
