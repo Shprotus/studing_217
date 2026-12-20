@@ -160,6 +160,8 @@ class Cinema:
         if not 1 <= number <= len(self.bookings):
             raise CommandError(f"бронь {number} не найдена")
         booking = self.bookings[number - 1]
+        if booking.user != user:
+            raise CommandError(f"бронь {number} оформлена на другого пользователя")
         return booking
 
     def release_expired(self):
@@ -210,6 +212,8 @@ class Cinema:
         if len(parts) < 4:
             raise CommandError("команда book: нужно СЕАНС РЯД:МЕСТО[,РЯД:МЕСТО…] ИМЯ")
         session = self.get_session(parts[1])
+        if session.start is not None and self.now >= session.start:
+            raise CommandError(f"сеанс {session.name} уже начался (начало в {format_clock(session.start)})")
         seats = self.parse_seats(parts[2])
         user = parts[3]
         for row, seat in seats:
