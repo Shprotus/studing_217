@@ -598,3 +598,32 @@ class Scheduler:
         if handler is None:
             return f"ОШИБКА: неизвестная команда '{cmd}'"
         return handler(args)
+
+
+def main() -> None:
+    sched = Scheduler()
+
+    if len(sys.argv) > 2:
+        print(
+            "Ошибка: ожидается не более одного аргумента (путь к файлу задач)",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+
+    if len(sys.argv) == 2:
+        err = sched.load_tasks_file(sys.argv[1])
+        if err is not None:
+            print(err, file=sys.stderr)
+            sys.exit(1)
+        ok, output = sched.format_plan()
+        print(output)
+        sys.exit(0 if ok else 1)
+
+    for raw_line in sys.stdin:
+        if not raw_line.strip():
+            continue
+        print(sched.execute_command(raw_line))
+
+
+if __name__ == "__main__":
+    main()
