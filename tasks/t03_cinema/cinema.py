@@ -68,7 +68,7 @@ class Hall:
 
 def read_hall(path):
     try:
-        with open(path, encoding="utf-8") as file:
+        with open(path, encoding="utf-8-sig") as file:
             text = file.read()
     except FileNotFoundError:
         raise HallError(f"файл {path} не найден")
@@ -181,6 +181,8 @@ class Cinema:
                 raise ValueError(f"неверное место {token}")
             row, seat = int(match.group(1)), int(match.group(2))
             pair = (row, seat)
+            if pair in seen:
+                raise ValueError(f"место {row}:{seat} указано дважды")
             seen.append(pair)
             seats.append(pair)
         return seats
