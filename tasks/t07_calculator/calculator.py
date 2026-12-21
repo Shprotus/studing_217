@@ -22,6 +22,7 @@ HELP_LINES = [
     "  precision [N] - установить или показать точность (0-15 знаков)",
     "  history - показать историю вычислений",
     "  save <файл> - сохранить историю в файл",
+    "  clear - очистить историю вычислений",
     "  help - показать эту справку",
     "  exit, quit - выйти из калькулятора",
 ]
@@ -135,6 +136,11 @@ class Calculator:
             return list(HELP_LINES), False
         if command == "save":
             return self.cmd_save(rest)
+        if command == "clear":
+            if rest:
+                return ["ОШИБКА: команда clear не принимает аргументов"], True
+            self.history = []
+            return ["История очищена"], False
         if command == "convert":
             return self.calculate(line, lambda: self.run_convert(rest))
         if command == "matrix":
