@@ -136,3 +136,5 @@
 ```bash
 python tools/check.py 7
 ```
+
+Примечание: релиз 1.0.1.
