@@ -110,9 +110,9 @@ class Session:
         words = line.split(None, 1)
         command = words[0].lower()
         rest = words[1].strip() if len(words) > 1 else ""
-        if command == "help":
+        if command == "help" and not rest:
             return "\n".join(HELP)
-        if command == "history":
+        if command == "history" and not rest:
             return self.show_history()
         try:
             if command == "precision":
