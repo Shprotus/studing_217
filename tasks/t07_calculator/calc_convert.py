@@ -108,20 +108,22 @@ def convert(text):
     source_lower = source_text.lower()
     target_lower = target_text.lower()
 
-    for table in (LENGTH, MASS, TIME):
-        if source_lower in table or target_lower in table:
-            if source_lower not in table:
-                raise ConvertError(f"неизвестная единица {source_text}")
-            if target_lower not in table:
-                raise ConvertError(f"неизвестная единица {target_text}")
-            if source_lower not in table or target_lower not in table:
+    dimension = None
+    table = None
+    for name, candidate in (("length", LENGTH), ("mass", MASS), ("time", TIME)):
+        if source_lower in candidate:
+            dimension = name
+            table = candidate
+            break
+        if target_lower in candidate and source_lower not in TEMPERATURE:
+            raise ConvertError(f"неизвестная единица {source_text}")
+    if table is not None:
+        if target_lower not in table:
+            if target_lower in TEMPERATURE or any(target_lower in t for t in (LENGTH, MASS, TIME)):
                 raise ConvertError("единицы относятся к разным величинам")
-            # Проверяем, что обе единицы из одной таблицы.
-            same = any(source_lower in t and target_lower in t for t in (LENGTH, MASS, TIME))
-            if not same:
-                raise ConvertError("единицы относятся к разным величинам")
-            result = value * table[source_lower] / table[target_lower]
-            return f"{format_result(result)} {target_text}"
+            raise ConvertError(f"неизвестная единица {target_text}")
+        result = value * table[source_lower] / table[target_lower]
+        return f"{format_result(result)} {target_text}"
 
     if source_lower in TEMPERATURE or target_lower in TEMPERATURE:
         if source_lower not in TEMPERATURE:
