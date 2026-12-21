@@ -51,7 +51,7 @@ def parse_time(text, allow_end_of_day, line_no, train_name):
 def parse_schedule(text):
     """Разбирает текст расписания и возвращает список поездов."""
     trains = []
-    names = []
+    names = set()
     for line_no, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -62,6 +62,8 @@ def parse_schedule(text):
         name = match.group("name").strip()
         if not name:
             raise InputError(f"строка {line_no}: пустое название поезда")
+        if name in names:
+            raise InputError(f"строка {line_no}: поезд {name!r} уже есть в расписании")
         arrival, arrival_text = parse_time(match.group("arr"), False, line_no, name)
         departure_raw = match.group("dep")
         departure_minutes, departure_text = parse_time(departure_raw, True, line_no, name)
@@ -70,10 +72,12 @@ def parse_schedule(text):
         end = departure_minutes
         if end < arrival:
             end += 24 * 60
+        if end - arrival > 120:
+            raise InputError(f"строка {line_no}: {name}: поезд стоит на платформе больше двух часов")
         train = Train(name, arrival_text, departure_text, arrival, departure_minutes)
         train.end = end
         trains.append(train)
-        names.append(name)
+        names.add(name)
     return trains
 
 
