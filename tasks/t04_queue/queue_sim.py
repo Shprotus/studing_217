@@ -216,6 +216,7 @@ def simulate(customers, cashiers_count, queue_limit, close):
             finish, number, service = heapq.heappop(busy)
             stats_cashier[number - 1][1] += service
             served += 1
+            print(f"debug: обслужен покупатель, всего {served}")
             last_finish = max(last_finish, finish)
             # Сразу отдаём кассира первому из очереди (если очередь есть).
             if queue:
