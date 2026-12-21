@@ -255,7 +255,7 @@ def simulate(customers, cashiers_count, queue_limit, close):
         min_wait = 0.0
         average_service = 0.0
     else:
-        average_wait = sum(waits) / arrived
+        average_wait = sum(waits) / served
         max_wait = max(waits)
         min_wait = min(waits)
         average_service = service_sum / served
