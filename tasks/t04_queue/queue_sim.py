@@ -231,6 +231,7 @@ def simulate(customers, cashiers_count, queue_limit, close):
             arrival, service = people[index]
             index += 1
             arrived += 1
+            print(f"debug: пришёл покупатель {index}, время {arrival}")
             if free_cashiers:
                 number = heapq.heappop(free_cashiers)
                 stats_cashier[number - 1][0] += 1
