@@ -2,10 +2,7 @@ import math
 import re
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 
-CONSTANTS = {
-    "pi": math.pi,
-    "e": math.e,
-}
+CONSTANTS = {"pi": math.pi, "e": math.e, "tau": 2 * math.pi}
 
 FUNCTIONS = {"sqrt", "ln", "log", "abs", "sin", "cos", "tan", "exp"}
 
