@@ -209,6 +209,11 @@ def build_report(stats, seed=None):
     return "\n".join(lines)
 
 
+def debug_trace(sim, moment, note):
+    """ЧЕРНОВИК: печать состояния очереди для отладки."""
+    print(f"[{moment:.2f}] очередь={len(sim.queue)} занято={len(sim.busy)} {note}", file=sys.stderr)
+
+
 OPTIONS = ("--cashiers", "--max-queue", "--close", "--seed", "--minutes", "--interval", "--service")
 RANDOM_ONLY = ("--minutes", "--interval", "--service")
 
