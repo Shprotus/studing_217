@@ -11,6 +11,7 @@ import re
 import sys
 from collections import deque
 
+DEBUG = True  # TODO: убрать перед переносом в main
 DEFAULT_CASHIERS = 3
 DEFAULT_MAX_QUEUE = 10
 DEFAULT_MINUTES = 720.0
@@ -120,6 +121,8 @@ class Simulation:
 
     def arrive(self, arrival, service):
         self.finish_until(arrival)
+        if DEBUG:
+            debug_trace(self, arrival, 'приход')
         if self.free:
             self.start(heapq.heappop(self.free), arrival, arrival, service)
         elif self.cashiers > 0 and (self.max_queue is None or len(self.queue) < self.max_queue):
