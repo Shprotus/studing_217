@@ -35,7 +35,7 @@ class HashTable:
                 break
         return MISSING
 
-    def set(self, key, value):
+    def store(self, key, value):
         index = hash(key) % self.capacity
         first_deleted = None
         while self.used[index] or self.deleted[index]:
@@ -156,7 +156,7 @@ class LRUCache:
             self._move_to_front(node)
             return
         new_node = Node(key, value)
-        self.table.set(key, new_node)
+        self.table.store(key, new_node)
         self._push_front(new_node)
         self.count += 1
         if self.count > self.limit:
@@ -253,7 +253,7 @@ def load_catalog(path):
                 value = value.strip()
                 if not key:
                     raise DataError(f"строка {line_no}: пустой артикул")
-                table.set(key, value)
+                table.store(key, value)
     except FileNotFoundError:
         raise DataError(f"файл {path} не найден")
     except OSError as error:
