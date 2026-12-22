@@ -131,8 +131,8 @@ class Simulation:
 
 def build_stats(sim, arrived, close):
     served = sum(sim.served_by)
-    # продолжительность работы кассиров
-    duration = sim.last_end
+    # продолжительность работы: не меньше времени закрытия
+    duration = max(close or 0.0, sim.last_end)
     loads = [busy / duration if duration > 0 else 0.0 for busy in sim.busy_time]
     return {
         "arrived": arrived,
