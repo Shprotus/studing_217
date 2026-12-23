@@ -1,11 +1,6 @@
 import sys
 import time
 
-MAX_LOAD = 0.7
-_STATE_EMPTY = 0
-_STATE_USED = 1
-_STATE_DELETED = 2
-
 
 def report_fail(msg: str, code: int = 1) -> None:
     print(f"Ошибка: {msg}", file=sys.stderr)
@@ -26,87 +21,50 @@ class CacheEntry:
         self.next: CacheEntry | None = None
 
 
-class LinearProbeMap:
+class BucketHashMap:
     def __init__(self, initial_cap: int = 32) -> None:
-        self.capacity = max(32, initial_cap)
-        self.states = [_STATE_EMPTY] * self.capacity
-        self.keys: list[str] = [""] * self.capacity
-        self.values: list[object] = [None] * self.capacity
+        self.buckets: list[list[tuple[str, object]]] = [[] for _ in range(max(32, initial_cap))]
         self.count = 0
-        self.occupied = 0
 
     def _expand(self) -> None:
-        old_states = self.states
-        old_keys = self.keys
-        old_values = self.values
-
-        self.capacity *= 2
-        self.states = [_STATE_EMPTY] * self.capacity
-        self.keys = [""] * self.capacity
-        self.values = [None] * self.capacity
-        self.count = 0
-        self.occupied = 0
-
-        for i in range(len(old_states)):
-            if old_states[i] == _STATE_USED:
-                self.put(old_keys[i], old_values[i])
+        old = self.buckets
+        self.buckets = [[] for _ in range(len(old) * 2)]
+        for chain in old:
+            for k, val in chain:
+                self.buckets[hash(k) % len(self.buckets)].append((k, val))
 
     def get(self, key: str) -> object | None:
-        idx = hash(key) % self.capacity
-        for _ in range(self.capacity):
-            st = self.states[idx]
-            if st == _STATE_EMPTY:
-                return None
-            if st == _STATE_USED and self.keys[idx] == key:
-                return self.values[idx]
-            idx = (idx + 1) % self.capacity
+        chain = self.buckets[hash(key) % len(self.buckets)]
+        for k, val in chain:
+            if k == key:
+                return val
         return None
 
     def put(self, key: str, val: object) -> None:
-        if self.occupied >= self.capacity * MAX_LOAD:
+        if self.count >= len(self.buckets) * 0.75:
             self._expand()
-
-        idx = hash(key) % self.capacity
-        tombstone = -1
-
-        for _ in range(self.capacity):
-            st = self.states[idx]
-            if st == _STATE_EMPTY:
-                target = tombstone if tombstone != -1 else idx
-                self.states[target] = _STATE_USED
-                self.keys[target] = key
-                self.values[target] = val
-                self.count += 1
-                if tombstone == -1:
-                    self.occupied += 1
+        chain = self.buckets[hash(key) % len(self.buckets)]
+        for i, (k, _) in enumerate(chain):
+            if k == key:
+                chain[i] = (key, val)
                 return
-            if st == _STATE_DELETED:
-                if tombstone == -1:
-                    tombstone = idx
-            elif self.keys[idx] == key:
-                self.values[idx] = val
-                return
-            idx = (idx + 1) % self.capacity
+        chain.append((key, val))
+        self.count += 1
 
     def remove(self, key: str) -> bool:
-        idx = hash(key) % self.capacity
-        for _ in range(self.capacity):
-            st = self.states[idx]
-            if st == _STATE_EMPTY:
-                return False
-            if st == _STATE_USED and self.keys[idx] == key:
-                self.states[idx] = _STATE_DELETED
-                self.values[idx] = None
+        chain = self.buckets[hash(key) % len(self.buckets)]
+        for i, (k, _) in enumerate(chain):
+            if k == key:
+                chain.pop(i)
                 self.count -= 1
                 return True
-            idx = (idx + 1) % self.capacity
         return False
 
 
 class ItemLRUCache:
     def __init__(self, capacity: int) -> None:
         self.capacity = capacity
-        self.index = LinearProbeMap(min(capacity * 2, 2048))
+        self.index = BucketHashMap(min(capacity * 2, 2048))
         self.head = CacheEntry()
         self.tail = CacheEntry()
         self.head.next = self.tail
@@ -225,7 +183,7 @@ def parse_cli(args: list[str]) -> tuple[str, int, float]:
     return cat_file, limit, delay
 
 
-def read_catalog_table(filepath: str) -> LinearProbeMap:
+def read_catalog_table(filepath: str) -> BucketHashMap:
     try:
         with open(filepath, "rb") as f:
             raw = f.read()
@@ -237,7 +195,7 @@ def read_catalog_table(filepath: str) -> LinearProbeMap:
     except UnicodeDecodeError:
         report_fail("файл каталога должен быть в кодировке UTF-8")
 
-    catalog_map = LinearProbeMap(128)
+    catalog_map = BucketHashMap(128)
     for row_num, line in enumerate(text.splitlines(), start=1):
         clean = line.strip()
         if not clean or clean.startswith("#"):
@@ -307,3 +265,31 @@ def main() -> None:
                     print(f"{sku}: [товар не найден]")
 
         elif op == "put":
+            if len(tokens) < 2 or ";" not in tokens[1]:
+                print("ОШИБКА: требуется «артикул; товар»")
+                continue
+            k_raw, v_raw = tokens[1].split(";", 1)
+            sku = k_raw.strip()
+            title = v_raw.strip()
+            if not sku or not title:
+                print("ОШИБКА: требуется «артикул; товар»")
+                continue
+            cache.put(sku, title)
+            print(f"{sku}: сохранено")
+
+        elif op == "del":
+            if len(tokens) < 2 or not tokens[1].strip():
+                print("ОШИБКА: пустой артикул")
+                continue
+            sku = tokens[1].strip()
+            if cache.delete(sku):
+                print(f"{sku}: удалено")
+            else:
+                print(f"{sku}: не найден в кэше")
+
+        else:
+            print(f"ОШИБКА: неизвестная команда «{op}»")
+
+
+if __name__ == "__main__":
+    main()
