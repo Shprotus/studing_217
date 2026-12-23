@@ -8,13 +8,44 @@ TIMESTAMP_RE = re.compile(
 )
 TYPE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 KV_RE = re.compile(r'([A-Za-z0-9_.-]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^,\s]+))')
-LINE_RE = re.compile(
-    r"^[ \t]*"
-    r"(?P<ts>\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2}|[+-]\d{4})?)"
-    r"[ \t]*(?P<sep>[|;\t])[ \t]*"
-    r"(?P<type>[A-Za-z][A-Za-z0-9_]*)"
-    r"(?:[ \t]*(?P=sep)[ \t]*(?P<desc>.*))?[ \t]*$"
-)
+
+
+def fmt_int(n):
+    return f"{n:,}".replace(",", " ")
+
+
+def plural_events(n):
+    rem100 = n % 100
+    rem10 = n % 10
+    if 11 <= rem100 <= 14:
+        return "событий"
+    if rem10 == 1:
+        return "событие"
+    if 2 <= rem10 <= 4:
+        return "события"
+    return "событий"
+
+
+def plural_errors(n):
+    rem100 = n % 100
+    rem10 = n % 10
+    if 11 <= rem100 <= 14:
+        return "ошибок"
+    if rem10 == 1:
+        return "ошибка"
+    if 2 <= rem10 <= 4:
+        return "ошибки"
+    return "ошибок"
+
+
+def format_size(num_bytes):
+    if num_bytes < 1024:
+        return f"{num_bytes} Б"
+    kb = num_bytes / 1024.0
+    if kb < 1024:
+        return f"{kb:.1f} КБ"
+    mb = kb / 1024.0
+    return f"{mb:.1f} МБ"
 
 
 def parse_args(argv):
@@ -110,6 +141,15 @@ def extract_codes(desc):
     return codes
 
 
+LINE_RE = re.compile(
+    r"^[ \t]*"
+    r"(?P<ts>\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2}|[+-]\d{4})?)"
+    r"[ \t]*(?P<sep>[|;\t])[ \t]*"
+    r"(?P<type>[A-Za-z][A-Za-z0-9_]*)"
+    r"(?:[ \t]*(?P=sep)[ \t]*(?P<desc>.*))?[ \t]*$"
+)
+
+
 def parse_log_line(raw_line):
     line = raw_line.rstrip("\r\n")
     m = LINE_RE.match(line)
@@ -123,6 +163,23 @@ def parse_log_line(raw_line):
     ev_type = m.group("type").upper()
     desc = (m.group("desc") or "").strip(" \t")
     return dt_utc, ev_type, desc
+
+
+def format_dt(dt, show_date):
+    if show_date:
+        return dt.strftime("%Y-%m-%d %H:%M:%S")
+    return dt.strftime("%H:%M:%S")
+
+
+def format_bucket(bucket_idx, bucket_min, show_date):
+    total_start = bucket_idx * bucket_min
+    total_end = total_start + bucket_min
+    epoch_day = datetime(1970, 1, 1, tzinfo=timezone.utc)
+    dt_start = epoch_day + timedelta(minutes=total_start)
+    dt_end = epoch_day + timedelta(minutes=total_end)
+    if show_date:
+        return f"{dt_start.strftime('%Y-%m-%d %H:%M')}\u2013{dt_end.strftime('%H:%M')}"
+    return f"{dt_start.strftime('%H:%M')}\u2013{dt_end.strftime('%H:%M')}"
 
 
 def analyze_file(file_path, bucket_min, gap_min):
@@ -223,3 +280,115 @@ def analyze_file(file_path, bucket_min, gap_min):
         "gaps": gaps,
         "streaks": streaks,
     }
+
+
+def print_report(res, bucket_min, gap_min):
+    print(f"Отчёт по файлу {res['file_name']}:")
+    print(f"  Размер файла: {format_size(res['file_size'])}")
+    print(f"  Всего строк: {fmt_int(res['total_non_empty'])}")
+    print(f"  Успешно разобрано: {fmt_int(res['parsed_count'])}")
+    if res["broken_count"] == 0:
+        print("  Битых строк: 0")
+    else:
+        print(f"  Битых строк: {fmt_int(res['broken_count'])} (пропущены)")
+    if res["out_of_order"] > 0:
+        print(f"  Записано не по порядку времени: {fmt_int(res['out_of_order'])}")
+
+    if res["broken_samples"]:
+        print("\nПримеры битых строк:")
+        for line_no, text in res["broken_samples"]:
+            print(f"  строка {fmt_int(line_no)}: {text}")
+
+    print("\nСтатистика по типам событий:")
+    type_counts = res["type_counts"]
+    if not type_counts:
+        print("  нет событий")
+    else:
+        width = max(len(t) for t in type_counts) + 2
+        num_w = max(len(fmt_int(c)) for c in type_counts.values())
+        total = res["parsed_count"]
+        for t, cnt in type_counts.items():
+            pct = cnt / total * 100.0
+            cnt_str = fmt_int(cnt).rjust(num_w)
+            print(f"  {t.ljust(width)}: {cnt_str} ({pct:.1f}%)")
+
+    show_date = (
+        res["min_dt"] is not None
+        and res["max_dt"] is not None
+        and res["min_dt"].date() != res["max_dt"].date()
+    )
+
+    print("\nПики активности:")
+    if res["parsed_count"] == 0:
+        print("  нет данных")
+    else:
+        epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+        first_b = int((res["min_dt"] - epoch).total_seconds() // 60) // bucket_min
+        last_b = int((res["max_dt"] - epoch).total_seconds() // 60) // bucket_min
+        b_counts = res["bucket_counts"]
+
+        max_b, max_val = None, -1
+        min_b, min_val = None, None
+        num_buckets = last_b - first_b + 1
+        for b in range(first_b, last_b + 1):
+            c = b_counts.get(b, 0)
+            if c > max_val:
+                max_val = c
+                max_b = b
+            if min_val is None or c < min_val:
+                min_val = c
+                min_b = b
+
+        avg_val = res["parsed_count"] / num_buckets
+        print(
+            f"  Максимальная нагрузка: {format_bucket(max_b, bucket_min, show_date)} "
+            f"({fmt_int(max_val)} {plural_events(max_val)})"
+        )
+        print(
+            f"  Минимальная нагрузка: {format_bucket(min_b, bucket_min, show_date)} "
+            f"({fmt_int(min_val)} {plural_events(min_val)})"
+        )
+        print(f"  Среднее за {bucket_min} мин: {avg_val:.1f}")
+
+    print(f"\nПодозрительные промежутки (более {gap_min} мин без событий):")
+    if not res["gaps"]:
+        print("  не обнаружено")
+    else:
+        for g_start, g_end, g_mins in res["gaps"]:
+            print(
+                f"  {format_dt(g_start, show_date)} \u2013 {format_dt(g_end, show_date)} "
+                f"({fmt_int(g_mins)} мин)"
+            )
+
+    print("\nСерии ошибок:")
+    if not res["streaks"]:
+        print("  не обнаружено")
+    else:
+        for s_start, s_end, s_cnt, s_codes in res["streaks"]:
+            codes_part = ""
+            if s_codes:
+                codes_part = f" (code={', '.join(s_codes)})"
+            print(
+                f"  {format_dt(s_start, show_date)}\u2013{format_dt(s_end, show_date)}: "
+                f"{fmt_int(s_cnt)} {plural_errors(s_cnt)} подряд{codes_part} - ВОЗМОЖНЫЙ СБОЙ"
+            )
+
+
+def main():
+    try:
+        file_path, bucket_min, gap_min = parse_args(sys.argv[1:])
+    except ValueError as e:
+        print(f"Ошибка: {e}", file=sys.stderr)
+        sys.exit(2)
+
+    try:
+        res = analyze_file(file_path, bucket_min, gap_min)
+    except OSError as e:
+        print(f"Ошибка: не удалось прочитать файл '{file_path}': {e}", file=sys.stderr)
+        sys.exit(1)
+
+    print_report(res, bucket_min, gap_min)
+
+
+if __name__ == "__main__":
+    main()
