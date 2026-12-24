@@ -60,7 +60,7 @@ class Session:
         expired_coords = []
         for coord, bk in self.active_grid.items():
             bk.refresh(now)
-            if bk.status != "active":
+            if bk.status == "expired":
                 expired_coords.append(coord)
         for coord in expired_coords:
             del self.active_grid[coord]
@@ -84,7 +84,7 @@ def load_hall(path: str) -> list[str]:
             continue
         for ch in cleaned:
             if ch not in ("o", "V", "D", "."):
-                fatal(f"строка {idx}: недопустимый символ места «{ch}»")
+                fatal(f"ряд {idx}: недопустимый символ места «{ch}»")
         rows.append(cleaned)
 
     if not rows:
@@ -353,7 +353,7 @@ def main() -> None:
                 else:
                     st_text = f"(истекло в {format_mins(bk.status_time)})"
                 print(
-                    f"{format_mins(bk.created_at)} {bk.user} \u2192 "
+                    f"  {format_mins(bk.created_at)} {bk.user} \u2192 "
                     f"ряд {bk.row}, место {bk.seat} {st_text}"
                 )
 
