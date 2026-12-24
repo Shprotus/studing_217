@@ -173,6 +173,9 @@ def main() -> None:
                 continue
             sess = sessions[s_name]
             sess.sync_time(current_time)
+            if sess.start_mins is not None and current_time >= sess.start_mins:
+                print(f"ОШИБКА: сеанс {s_name} уже начался, бронирование закрыто")
+                continue
 
             coord_items = coords_raw.split(",")
             parsed_coords: list[tuple[int, int, int]] = []
