@@ -262,5 +262,9 @@ def eval_math(line: str, precision: int) -> str:
     tokens = tokenize_math(expr_part)
     if not tokens:
         raise ValueError("пустое выражение")
-    val = MathParser(tokens, env).parse()
+    try:
+        val = MathParser(tokens, env).parse()
+    except RecursionError:
+        raise ValueError("слишком глубокая вложенность скобок в выражении")
     return format_number(val, precision)
+
